@@ -1,6 +1,6 @@
-import { CONFIG } from "./config.js";
-import { createStore } from "./store.js";
-import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js";
+import { CONFIG } from "./config.js?v=2";
+import { createStore } from "./store.js?v=2";
+import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=2";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
