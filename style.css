@@ -270,3 +270,8 @@ details[open] summary::after { transform: rotate(180deg); }
 .unit-tog button.on { background: #5ec8ff; border-color: #5ec8ff; color: #1b1238; font-weight: 700; }
 .bring-qty { background: rgba(255, 211, 110, 0.08); border-color: rgba(255, 211, 110, 0.35); }
 .bring-qty .unit-tog button.on { background: var(--gold); border-color: var(--gold); }
+.playlist-card { display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--text); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 18px;
+  background: linear-gradient(135deg, rgba(30, 215, 96, 0.22), rgba(30, 215, 96, 0.06)); border: 1px solid rgba(30, 215, 96, 0.5); }
+.playlist-card .pl-ico { font-size: 2rem; }
+.playlist-card b { font-size: 1.15rem; }
+.playlist-card .arrow { margin-left: auto; font-size: 1.3rem; color: #1ed760; }

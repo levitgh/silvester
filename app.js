@@ -1,7 +1,7 @@
-import { CONFIG } from "./config.js?v=6";
-import { createStore } from "./store.js?v=6";
-import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=6";
-import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText, drinkInfo, servingsOf, itemInfo } from "./shopping.js?v=6";
+import { CONFIG } from "./config.js?v=7";
+import { createStore } from "./store.js?v=7";
+import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=7";
+import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText, drinkInfo, servingsOf, itemInfo } from "./shopping.js?v=7";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -53,6 +53,7 @@ async function init() {
   $("#address span").textContent = CONFIG.address;
   $("#address").href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(CONFIG.mapsQuery);
   document.title = CONFIG.title + " 🎆";
+  if (CONFIG.playlistURL) { $("#playlist").href = CONFIG.playlistURL; $("#playlist").hidden = false; }
   startSky();
   startCountdown();
   mountAdder("food");
