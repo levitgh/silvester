@@ -58,7 +58,7 @@ const T = {
   "Sekt": [250, "ml", 750, 3.49, "getraenke"],
   "Champagner": [250, "ml", 750, 24.99, "getraenke"],
   "Prosecco": [250, "ml", 750, 4.49, "getraenke"],
-  "Bier": [1000, "ml", 500, 0.89, "getraenke"],
+  "Bier": [4000, "ml", 500, 0.89, "getraenke"], // 8 Flaschen à 0,5 l pro Person
   "Radler": [500, "ml", 500, 0.89, "getraenke"],
   "Rotwein": [300, "ml", 750, 4.99, "getraenke"],
   "Weißwein": [300, "ml", 750, 4.99, "getraenke"],

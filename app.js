@@ -1,7 +1,7 @@
-import { CONFIG } from "./config.js?v=3";
-import { createStore } from "./store.js?v=3";
-import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=3";
-import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText } from "./shopping.js?v=3";
+import { CONFIG } from "./config.js?v=4";
+import { createStore } from "./store.js?v=4";
+import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=4";
+import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText } from "./shopping.js?v=4";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
