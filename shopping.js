@@ -116,19 +116,39 @@ const DEFAULT = {
   sonstiges: [0, "Pck", 1, 2.99, "sonst"],
 };
 
-// Getränke: Portionsgröße (ml), Einheit für die Abfrage, Vorschlag
+// Getränke: [Portion in ml, Portions-Einheit, Vorschlag, (Großeinheit in ml, Großeinheit)]
+// Ohne Großeinheit wird die Packung aus der Einkaufstabelle genommen ("Flaschen (0,7 l)").
 const DRINKS = {
-  "Bier": [500, "Flaschen (0,5 l)", 8], "Radler": [500, "Flaschen (0,5 l)", 4], "Mate": [500, "Flaschen (0,5 l)", 2],
-  "Energy": [250, "Dosen", 1],
+  "Bier": [500, "Flaschen (0,5 l)", 8, 10000, "Kästen (20 × 0,5 l)"],
+  "Radler": [500, "Flaschen (0,5 l)", 4, 10000, "Kästen (20 × 0,5 l)"],
+  "Mate": [500, "Flaschen (0,5 l)", 2, 10000, "Kästen (20 × 0,5 l)"],
+  "Energy": [250, "Dosen", 1, 6000, "Paletten (24 Dosen)"],
   "Sekt": [100, "Gläser", 2], "Champagner": [100, "Gläser", 2], "Prosecco": [100, "Gläser", 2],
   "Rotwein": [200, "Gläser", 3], "Weißwein": [200, "Gläser", 3], "Rosé": [200, "Gläser", 3], "Wein": [200, "Gläser", 3], "Hugo": [200, "Gläser", 2],
   "Glühwein": [200, "Tassen", 2], "Kinderpunsch": [200, "Tassen", 2],
   "Vodka": [40, "Drinks/Shots", 3], "Gin": [40, "Drinks", 3], "Rum": [40, "Drinks", 3], "Jägermeister": [20, "Shots", 3],
-  "Pfeffi": [20, "Shots", 3], "Tequila": [20, "Shots", 3], "Aperol Spritz": [100, "Gläser", 3],
+  "Pfeffi": [20, "Shots", 3], "Tequila": [20, "Shots", 3], "Aperol Spritz": [100, "Gläser", 3, 700, "Flaschen Aperol (0,7 l)"],
 };
+const short = (u) => u.replace(/ \(.*\)/, "");
 export function drinkInfo(label) {
   const d = DRINKS[label] || [300, "Gläser (0,3 l)", 3];
-  return { serving: d[0], unit: d[1].replace(/ \(.*\)/, ""), unitLong: d[1], def: d[2] };
+  const t = T[label] || DEFAULT.getraenke;
+  let altMl = d[3], altLong = d[4];
+  if (!altMl && t[2] > d[0]) { altMl = t[2]; altLong = `Flaschen (${packLabel("ml", t[2])})`; }
+  return {
+    serving: d[0], unit: short(d[1]), unitLong: d[1], def: d[2],
+    altMl: altMl || null, altUnit: altLong ? short(altLong) : null, altLong: altLong || null,
+    perAlt: altMl ? altMl / d[0] : 1, // Portionen pro Großeinheit
+  };
+}
+// Menge eines Eintrags/Mitbringsels in Portionen
+export function servingsOf(label, qty, u) {
+  const i = drinkInfo(label);
+  return (Number(qty) || 1) * (u === "p" && i.altMl ? i.perAlt : 1);
+}
+export function itemInfo(label, cat) {
+  const [pp, unit, pack, price, aisle] = T[label] || DEFAULT[cat] || DEFAULT.sonstiges;
+  return { pp, unit, pack, price, aisle, packText: unit === "Stk" || unit === "Pck" ? (pack === 1 ? (unit === "Stk" ? "Stück" : "Packungen") : `Packungen (${pack}er)`) : `Packungen (${packLabel(unit, pack)})` };
 }
 
 export const AISLES = [
@@ -157,19 +177,29 @@ export function buildShoppingList(clusters, brings, guests, overrides, perLabel 
     const [pp, unit, pack, price0, aisle, all] = T[c.label] || DEFAULT[c.cat] || DEFAULT.sonstiges;
     const isDrink = c.cat === "getraenke";
     const people = isDrink ? c.count : all ? Math.max(c.count, guests) : c.count;
-    const servings = isDrink ? c.value : 0;
     const dinfo = isDrink ? drinkInfo(c.label) : null;
-    const auto = isDrink
-      ? Math.max(1, Math.ceil((servings * dinfo.serving) / pack))
-      : pp > 0 ? Math.max(1, Math.ceil((people * pp) / pack)) : 1;
+    const bringers = brings.filter((b) => b.clusterId === c.id);
+    const fullCover = bringers.some((b) => !(Number(b.qty) > 0)); // alte Einträge ohne Menge = deckt alles
+    let servings = 0, brought = 0, auto;
+    if (isDrink) {
+      servings = c.value;
+      brought = bringers.reduce((s, b) => s + (Number(b.qty) > 0 ? servingsOf(c.label, b.qty, b.u) : 0), 0);
+      const rest = Math.max(0, servings - brought);
+      auto = rest > 0 ? Math.ceil((rest * dinfo.serving) / pack) : 0;
+    } else {
+      const need = pp > 0 ? Math.max(1, Math.ceil((people * pp) / pack)) : 1;
+      brought = bringers.reduce((s, b) => s + (Number(b.qty) > 0 ? Number(b.qty) : 0), 0);
+      auto = Math.max(0, need - brought);
+    }
+    if (fullCover) auto = 0;
     const o = overrides[c.id] || {};
     const packs = Number.isFinite(o.packs) ? o.packs : auto;
     const price = Number.isFinite(o.price) ? o.price : price0;
-    const bringers = brings.filter((b) => b.clusterId === c.id);
+    const covered = bringers.length > 0 && packs === 0;
     return {
-      id: c.id, label: c.label, cat: c.cat, aisle, people, votes: c.count, isDrink, servings, servUnit: dinfo?.unit, unit, pack, packs, auto, price,
+      id: c.id, label: c.label, cat: c.cat, aisle, people, votes: c.count, isDrink, servings, brought, servUnit: dinfo?.unit, unit, pack, packs, auto, price,
       edited: Number.isFinite(o.packs) || Number.isFinite(o.price), done: !!o.done,
-      bringers, covered: bringers.length > 0, total: packs * price,
+      bringers, covered, partly: bringers.length > 0 && !covered, total: packs * price,
     };
   });
   const toBuy = rows.filter((r) => !r.covered);

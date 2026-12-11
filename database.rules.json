@@ -13,13 +13,16 @@
         "$id": {
           ".write": true,
           ".validate": "newData.hasChildren(['text','cat','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 40",
-          "qty": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99" }
+          "qty": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99" },
+          "u": { ".validate": "newData.val() == 's' || newData.val() == 'p'" }
         }
       },
       "bring": {
         "$id": {
           ".write": true,
-          ".validate": "newData.hasChildren(['text','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 60"
+          ".validate": "newData.hasChildren(['text','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 60",
+          "qty": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99" },
+          "u": { ".validate": "newData.val() == 's' || newData.val() == 'p'" }
         }
       },
       "overrides": {

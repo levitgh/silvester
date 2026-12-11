@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 </head>
 <body>
@@ -145,7 +145,7 @@
       <p class="sheet-count"><b id="sheetCount"></b> <span id="sheetCountLabel"></span></p>
       <div class="chips" id="sheetNames"></div>
       <p class="muted small" id="sheetVariants"></p>
-      <div class="qty-pick sheet-qty" id="sheetQty" hidden><span id="sheetQtyLabel"></span><div class="stepper"><button type="button" data-d="-1" aria-label="Weniger">−</button><b id="sheetQtyVal">1</b><button type="button" data-d="1" aria-label="Mehr">+</button></div></div>
+      <div class="qty-pick sheet-qty" id="sheetQty" hidden><div class="qp-top"><span class="ql"></span><div class="stepper"><button type="button" data-d="-1" aria-label="Weniger">−</button><b class="qv">1</b><button type="button" data-d="1" aria-label="Mehr">+</button></div></div><div class="unit-tog"></div></div>
       <button class="btn primary wide" id="sheetToggle"></button>
       <button class="linkbtn leave" id="sheetLeave" hidden>Doch nicht 🙅</button>
       <button class="btn ghost wide" id="sheetBring"></button>
@@ -154,6 +154,6 @@
 
   <div id="toast" class="toast" role="status"></div>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

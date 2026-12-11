@@ -262,3 +262,11 @@ details[open] summary::after { transform: rotate(180deg); }
 .shop-tabs { display: flex; gap: 6px; margin: 4px 0 10px; }
 .shop-tabs button { flex: 1; font: inherit; font-weight: 700; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px; cursor: pointer; }
 .shop-tabs button.on { background: var(--text); color: #1b1238; }
+.qty-pick { flex-direction: column; align-items: stretch; }
+.qp-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.unit-tog { display: flex; flex-wrap: wrap; gap: 6px; }
+.unit-tog:empty { display: none; }
+.unit-tog button { font: inherit; font-size: 0.85rem; color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.unit-tog button.on { background: #5ec8ff; border-color: #5ec8ff; color: #1b1238; font-weight: 700; }
+.bring-qty { background: rgba(255, 211, 110, 0.08); border-color: rgba(255, 211, 110, 0.35); }
+.bring-qty .unit-tog button.on { background: var(--gold); border-color: var(--gold); }
