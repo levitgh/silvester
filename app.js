@@ -1,25 +1,37 @@
-import { CONFIG } from "./config.js?v=4";
-import { createStore } from "./store.js?v=4";
-import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=4";
-import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText } from "./shopping.js?v=4";
+import { CONFIG } from "./config.js?v=5";
+import { createStore } from "./store.js?v=5";
+import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=5";
+import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText, drinkInfo } from "./shopping.js?v=5";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nameKey = (n) => n.trim().replace(/\s+/g, " ").toLowerCase().replace(/[.#$\[\]\/]/g, "_");
 
+// Zwei Bereiche: Essen (nur Mitesser) und Party (alle)
+const GROUPS = {
+  food: { id: "food", cats: ["raclette", "beilagen"], title: "🍽️ Raclette-Essen", ask: "Was willst du aufs Raclette?", ph: "z. B. Ananas, Champignons, Kräuterbutter …" },
+  party: { id: "party", cats: ["getraenke", "snacks", "sonstiges"], title: "🥂 Getränke & Snacks", ask: "Was willst du trinken oder naschen?", ph: "z. B. Sekt, Bier, Chips …" },
+};
+const isDrinkCat = (cat) => cat === "getraenke";
+const groupOf = (cat) => (GROUPS.food.cats.includes(cat) ? "food" : "party");
+
 const state = {
   data: { users: {}, entries: {}, bring: {}, overrides: {} },
   brings: [],
-  shopOpen: false,
-  me: null, // { key, name }
   clusters: [],
-  cat: "raclette",
-  catManual: false,
-  filter: "all",
+  me: null, // { key, name }
+  adders: { food: { cat: "raclette", manual: false }, party: { cat: "getraenke", manual: false, qty: 3, qtyManual: false } },
+  shopOpen: false,
+  shopTab: "food",
   openId: null,
+  pendingKey: null, // Login: wartet auf Esswahl
 };
-const positions = {}; // Bubble-Positionen pro Kategorie merken (für sanfte Updates)
+const positions = {};
 let store;
+
+const users = () => state.data.users || {};
+const eaterKeys = () => Object.keys(users()).filter((k) => users()[k].eats === true);
+const iEat = () => !!(state.me && users()[state.me.key]?.eats === true);
 
 // ================= Start =================
 async function init() {
@@ -30,8 +42,8 @@ async function init() {
   document.title = CONFIG.title + " 🎆";
   startSky();
   startCountdown();
-  buildCatPicker();
-  buildFilter();
+  mountAdder("food");
+  mountAdder("party");
   bindUI();
 
   try {
@@ -50,7 +62,7 @@ async function init() {
   $("#loading").hidden = true;
 
   const saved = localStorage.getItem("silvester-me");
-  if (saved && state.data.users[saved]) login(saved);
+  if (saved && users()[saved]) afterName(saved);
   else showLogin();
 }
 
@@ -58,12 +70,45 @@ async function init() {
 function showLogin() {
   $("#app").hidden = true;
   $("#polaroid").hidden = true;
+  $("#eatStep").hidden = true;
+  $("#loginForm").hidden = false;
   $("#login").hidden = false;
   setTimeout(() => $("#loginName").focus(), 50);
 }
 
+function showEatStep(key, isChange) {
+  state.pendingKey = key;
+  $("#eatHello").textContent = isChange ? "Ändern: Isst du mit?" : `Hey ${users()[key]?.name || ""}! Isst du mit?`;
+  $("#loginForm").hidden = true;
+  $("#eatStep").hidden = false;
+  $("#eatCancel").hidden = !isChange;
+  $("#login").hidden = false;
+}
+
+// nach Namenseingabe: Esswahl fehlt? -> fragen
+function afterName(key) {
+  if (typeof users()[key]?.eats !== "boolean") showEatStep(key, false);
+  else login(key);
+}
+
+async function chooseEat(eats) {
+  const key = state.pendingKey;
+  if (!key) return;
+  const before = users()[key]?.eats;
+  await store.setEats(key, eats);
+  users()[key] && (users()[key].eats = eats);
+  // Wer nicht mehr mitisst: Essenswünsche entfernen
+  if (!eats && before === true) {
+    const mine = Object.entries(state.data.entries).filter(([, e]) => e.nameKey === key && groupOf(e.cat) === "food");
+    await Promise.all(mine.map(([id]) => store.removeEntry(id)));
+    if (mine.length) toast("Deine Essenswünsche wurden entfernt");
+  }
+  state.pendingKey = null;
+  login(key);
+}
+
 function login(key) {
-  state.me = { key, name: state.data.users[key]?.name || key };
+  state.me = { key, name: users()[key]?.name || key };
   localStorage.setItem("silvester-me", key);
   $("#meName").textContent = state.me.name;
   $("#login").hidden = true;
@@ -74,7 +119,11 @@ function login(key) {
 
 // ================= Daten -> Bubbles =================
 function buildClusters(entries) {
-  const list = Object.entries(entries).map(([id, e]) => ({ id, ...e })).filter((e) => e.text && e.nameKey);
+  const list = Object.entries(entries)
+    .map(([id, e]) => ({ id, ...e }))
+    .filter((e) => e.text && e.nameKey)
+    // Essenswünsche zählen nur von Leuten, die mitessen
+    .filter((e) => groupOf(e.cat) !== "food" || users()[e.nameKey]?.eats !== false);
   list.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const map = new Map();
   for (const e of list) {
@@ -99,14 +148,18 @@ function buildClusters(entries) {
     c.cats[e.cat] = (c.cats[e.cat] || 0) + 1;
   }
   return [...map.values()].map((c) => {
-    const people = new Map();
-    c.entries.forEach((e) => { if (!people.has(e.nameKey)) people.set(e.nameKey, e.name); });
+    const people = new Map(), qtys = new Map();
+    c.entries.forEach((e) => { if (!people.has(e.nameKey)) people.set(e.nameKey, e.name); qtys.set(e.nameKey, Number(e.qty) > 0 ? Number(e.qty) : 1); });
     const topSpelling = Object.entries(c.spellings).sort((a, b) => b[1] - a[1])[0][0];
     const label = c.canon ? c.canon.label : topSpelling.charAt(0).toUpperCase() + topSpelling.slice(1);
-    const cat = c.canon ? c.canon.cat : Object.entries(c.cats).sort((a, b) => b[1] - a[1])[0][0];
+    const cat0 = c.canon ? c.canon.cat : Object.entries(c.cats).sort((a, b) => b[1] - a[1])[0][0];
+    const cat = catById[cat0] ? cat0 : "sonstiges";
+    const isDrink = isDrinkCat(cat);
+    const qtySum = [...qtys.values()].reduce((s, q) => s + q, 0);
     return {
-      id: c.id, stem: c.stem, label, cat: catById[cat] ? cat : "sonstiges",
-      count: people.size, people: [...people.entries()].map(([key, name]) => ({ key, name })),
+      id: c.id, stem: c.stem, label, cat, isDrink, unit: isDrink ? drinkInfo(label).unit : "",
+      count: people.size, value: isDrink ? qtySum : people.size,
+      people: [...people.entries()].map(([key, name]) => ({ key, name, qty: qtys.get(key) })),
       entries: c.entries, spellings: Object.keys(c.spellings),
     };
   });
@@ -135,8 +188,13 @@ function bringClusterId(text) {
   const c = findCluster(stripQty(text)) || findCluster(text);
   return c && !c.virtual ? c.id : null;
 }
+function bringGroup(b) {
+  const c = b.clusterId && state.clusters.find((x) => x.id === b.clusterId);
+  if (c) return groupOf(c.cat);
+  const { canon } = resolveItem(stripQty(b.text));
+  return canon ? groupOf(canon.cat) : "party";
+}
 const bringersOf = (id) => state.brings.filter((b) => b.clusterId === id);
-
 const isMine = (c) => state.me && c.people.some((p) => p.key === state.me.key);
 
 // ================= Render =================
@@ -148,35 +206,413 @@ function refresh() {
     .sort((a, b) => (a.ts || 0) - (b.ts || 0))
     .map((b) => ({ ...b, clusterId: bringClusterId(b.text) }));
   if (!state.me) return;
-  renderBoards();
+  renderMe();
+  renderGroups();
   renderLists();
   renderBring();
   renderShop();
-  updateDetected();
+  updateDetected("food");
+  updateDetected("party");
   if (state.openId) openSheet(state.openId, true);
 }
 
-function renderBoards() {
-  const wrap = $("#boards");
-  const cats = state.filter === "all" ? CATEGORIES : CATEGORIES.filter((c) => c.id === state.filter);
-  // Abschnitte anlegen/aktualisieren
-  wrap.querySelectorAll(".board").forEach((el) => { if (!cats.some((c) => c.id === el.dataset.cat)) el.remove(); });
-  cats.forEach((cat, i) => {
-    let el = wrap.querySelector(`.board[data-cat="${cat.id}"]`);
-    if (!el) {
-      el = document.createElement("section");
-      el.className = "card board";
-      el.dataset.cat = cat.id;
-      el.innerHTML = `<div class="board-head"><h2>${cat.emoji} ${cat.label}</h2><span class="meta"></span></div><svg></svg><div class="empty" hidden></div>`;
+function renderMe() {
+  const b = $("#eatPill");
+  b.textContent = iEat() ? "🍽️ isst mit" : "🥂 kommt nach dem Essen";
+  b.classList.toggle("eats", iEat());
+  const e = eaterKeys().length, all = Object.keys(users()).length;
+  $("#foodInfo").textContent = `Nur für die, die mitessen · ${e} ${e === 1 ? "Person isst" : "Personen essen"} mit · Kosten werden nur unter ihnen geteilt`;
+  $("#partyInfo").textContent = `Für alle · ${all} ${all === 1 ? "Gast" : "Gäste"}`;
+  $("#adder-food").hidden = !iEat();
+  $("#foodLocked").hidden = iEat();
+}
+
+function renderGroups() {
+  for (const g of Object.values(GROUPS)) {
+    const wrap = document.querySelector(`.boards[data-group="${g.id}"]`);
+    g.cats.forEach((cid) => {
+      const cat = catById[cid];
+      let el = wrap.querySelector(`.board[data-cat="${cid}"]`);
+      if (!el) {
+        el = document.createElement("section");
+        el.className = "card board";
+        el.dataset.cat = cid;
+        el.innerHTML = `<div class="board-head"><h3>${cat.emoji} ${cat.label}</h3><span class="meta"></span></div><svg></svg><div class="empty" hidden></div>`;
+        wrap.appendChild(el);
+      }
+      const items = state.clusters.filter((c) => c.cat === cid);
+      const votes = items.reduce((s, c) => s + c.count, 0);
+      el.querySelector(".meta").textContent = items.length ? `${items.length} ${items.length === 1 ? "Sache" : "Sachen"} · ${votes} ${votes === 1 ? "Stimme" : "Stimmen"}` : "";
+      const empty = el.querySelector(".empty");
+      empty.hidden = items.length > 0;
+      empty.textContent = "Noch leer.";
+      drawBubbles(el.querySelector("svg"), items, cat);
+    });
+  }
+}
+
+function renderLists() {
+  const mine = Object.entries(state.data.entries)
+    .filter(([, e]) => e.nameKey === state.me.key)
+    .sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
+  $("#mineCount").textContent = mine.length;
+  $("#mine").innerHTML = mine.length
+    ? mine.map(([id, e]) => {
+        const cl = state.clusters.find((c) => c.entries.some((x) => x.id === id));
+        const cat = catById[cl?.cat || e.cat] || catById.sonstiges;
+        return `<li><span class="dot" style="background:${cat.color}"></span><span class="t">${esc(e.text)}</span><button data-del="${id}" aria-label="Entfernen">✕</button></li>`;
+      }).join("")
+    : `<li class="muted">Noch nichts eingetragen.</li>`;
+
+  const list = Object.entries(users()).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
+  const e = list.filter(([, u]) => u.eats === true).length;
+  $("#guestCount").textContent = list.length;
+  $("#guestSplit").textContent = `🍽️ ${e} essen mit · 🥂 ${list.length - e} kommen nach dem Essen`;
+  $("#guests").innerHTML = list.map(([k, u]) => `<span class="chip ${k === state.me.key ? "me" : ""}">${u.eats === true ? "🍽️ " : "🥂 "}${esc(u.name)}</span>`).join("");
+}
+
+// ================= Eingabe (pro Bereich) =================
+function mountAdder(gid) {
+  const g = GROUPS[gid];
+  const box = $("#adder-" + gid);
+  box.innerHTML = `
+    <h3>${g.ask}</h3>
+    <form class="add-row" autocomplete="off">
+      <input type="text" maxlength="40" placeholder="${g.ph}" />
+      <button class="btn primary" type="submit" aria-label="Hinzufügen">＋</button>
+    </form>
+    <div class="detected"></div>
+    ${gid === "party" ? `<div class="qty-pick" hidden><span class="ql">Wie viele ca.?</span><div class="stepper"><button type="button" data-d="-1" aria-label="Weniger">−</button><b class="qv">3</b><button type="button" data-d="1" aria-label="Mehr">+</button></div></div>` : ""}
+    <div class="suggestions"></div>
+    <div class="cats" role="radiogroup" aria-label="Kategorie">${g.cats
+      .map((cid) => { const c = catById[cid]; return `<button type="button" class="cat" role="radio" data-cat="${cid}" style="--c:${c.color}">${c.emoji} ${c.label}</button>`; })
+      .join("")}</div>`;
+  setCat(gid, state.adders[gid].cat);
+  const input = box.querySelector("input");
+  input.addEventListener("input", () => updateDetected(gid));
+  box.querySelector("form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const v = input.value;
+    input.value = "";
+    const qty = state.adders[gid].qty;
+    state.adders[gid].manual = false;
+    state.adders[gid].qtyManual = false;
+    updateDetected(gid);
+    await addItem(v, gid, qty);
+    input.focus();
+  });
+  box.querySelector(".cats").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".cat");
+    if (b) { setCat(gid, b.dataset.cat); state.adders[gid].manual = true; updateDetected(gid); }
+  });
+  const qp = box.querySelector(".qty-pick");
+  if (qp) qp.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-d]");
+    if (!b) return;
+    const a = state.adders[gid];
+    a.qty = Math.max(1, Math.min(50, a.qty + Number(b.dataset.d)));
+    a.qtyManual = true;
+    qp.querySelector(".qv").textContent = a.qty;
+  });
+  box.querySelector(".suggestions").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-join]");
+    if (b) { joinCluster(b.dataset.join); input.value = ""; updateDetected(gid); }
+  });
+}
+
+function setCat(gid, cid) {
+  state.adders[gid].cat = cid;
+  document.querySelectorAll(`#adder-${gid} .cat`).forEach((b) => b.setAttribute("aria-checked", b.dataset.cat === cid));
+}
+
+function updateDetected(gid) {
+  const box = $("#adder-" + gid);
+  const val = box.querySelector("input").value;
+  const det = box.querySelector(".detected"), sug = box.querySelector(".suggestions");
+  const hit = val.trim() ? findCluster(val) : null;
+  const qp = box.querySelector(".qty-pick");
+  if (qp) {
+    const a = state.adders[gid];
+    const effCat = hit ? hit.cat : a.cat;
+    const show = !!val.trim() && isDrinkCat(effCat);
+    qp.hidden = !show;
+    if (show) {
+      const info = drinkInfo(hit ? hit.label : "");
+      const mineP = hit && !hit.virtual && hit.people.find((p) => p.key === state.me?.key);
+      if (!a.qtyManual) a.qty = mineP ? mineP.qty : info.def;
+      qp.querySelector(".ql").textContent = `Wie viele ${info.unitLong} ca.?`;
+      qp.querySelector(".qv").textContent = a.qty;
     }
-    wrap.appendChild(el); // Reihenfolge
-    const items = state.clusters.filter((c) => c.cat === cat.id);
-    const votes = items.reduce((s, c) => s + c.count, 0);
-    el.querySelector(".meta").textContent = items.length ? `${items.length} ${items.length === 1 ? "Sache" : "Sachen"} · ${votes} ${votes === 1 ? "Stimme" : "Stimmen"}` : "";
-    const empty = el.querySelector(".empty");
-    empty.hidden = items.length > 0;
-    empty.textContent = "Noch leer – trag als Erste*r was ein!";
-    drawBubbles(el.querySelector("svg"), items, cat);
+  }
+  if (!val.trim()) { det.innerHTML = ""; sug.innerHTML = ""; return; }
+  if (hit) {
+    const cat = catById[hit.cat];
+    const otherGroup = groupOf(hit.cat) !== gid;
+    if (!state.adders[gid].manual && !otherGroup) setCat(gid, hit.cat);
+    if (otherGroup && groupOf(hit.cat) === "food" && !iEat()) det.innerHTML = `<b>${esc(hit.label)}</b> ist Essen – das ist nur für die, die mitessen 🍽️`;
+    else if (hit.virtual) det.innerHTML = `Erkannt: <b>${esc(hit.label)}</b> · ${cat.emoji} ${cat.label}${otherGroup ? " (anderer Bereich)" : ""}`;
+    else det.innerHTML = isMine(hit)
+      ? (hit.isDrink ? `<b>${esc(hit.label)}</b> hast du schon – ＋ ändert deine Menge` : `<b>${esc(hit.label)}</b> hast du schon drin 👍`)
+      : `Kommt in die Bubble <b>${esc(hit.label)}</b> (${hit.value}) · ${cat.emoji}${otherGroup ? " (anderer Bereich)" : ""}`;
+  } else det.innerHTML = `Neue Bubble · Kategorie unten wählen`;
+
+  const q = stemOf(val), ql = val.trim().toLowerCase();
+  const list = state.clusters
+    .filter((c) => groupOf(c.cat) === gid && c !== hit && !isMine(c) && (c.label.toLowerCase().includes(ql) || c.stem.startsWith(q) || c.spellings.some((s) => s.toLowerCase().includes(ql))))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+  sug.innerHTML = list.map((c) => `<button type="button" class="sugg" data-join="${c.id}">＋ ${esc(c.label)} · ${c.value}</button>`).join("");
+}
+
+async function setMyQty(c, qty) {
+  const mine = c.entries.filter((e) => e.nameKey === state.me.key);
+  if (!mine.length) return;
+  const [first, ...rest] = mine;
+  await store.updateEntry(first.id, { qty });
+  await Promise.all(rest.map((e) => store.removeEntry(e.id)));
+  toast(`${c.label}: auf ${qty} geändert`);
+}
+
+async function addItem(text, gid, qty) {
+  text = text.trim().replace(/\s+/g, " ").slice(0, 40);
+  if (!text) return;
+  const hit = findCluster(text);
+  const cat = hit ? hit.cat : state.adders[gid].cat;
+  if (groupOf(cat) === "food" && !iEat()) { toast("Essen ist nur für die, die mitessen 🍽️"); return; }
+  if (hit && !hit.virtual && isMine(hit)) {
+    if (isDrinkCat(cat)) return setMyQty(hit, qty);
+    toast(`${hit.label} hast du schon 👍`); return;
+  }
+  const entry = { text, cat, name: state.me.name, nameKey: state.me.key };
+  if (isDrinkCat(cat)) entry.qty = qty || drinkInfo(hit ? hit.label : "").def;
+  await store.addEntry(entry);
+  toast(`${hit ? hit.label : text} eingetragen 🎉`);
+  celebrate();
+}
+
+async function joinCluster(id, qty) {
+  const c = state.clusters.find((x) => x.id === id);
+  if (!c || isMine(c)) return;
+  if (groupOf(c.cat) === "food" && !iEat()) { toast("Essen ist nur für die, die mitessen 🍽️"); return; }
+  const entry = { text: c.label, cat: c.cat, name: state.me.name, nameKey: state.me.key };
+  if (c.isDrink) entry.qty = qty || drinkInfo(c.label).def;
+  await store.addEntry(entry);
+  toast(`Bei ${c.label} dabei 🎉`);
+  celebrate();
+}
+
+async function leaveCluster(id) {
+  const c = state.clusters.find((x) => x.id === id);
+  if (!c) return;
+  const mine = c.entries.filter((e) => e.nameKey === state.me.key);
+  await Promise.all(mine.map((e) => store.removeEntry(e.id)));
+  toast(`${c.label} entfernt`);
+}
+
+// ================= Detail-Sheet =================
+function openSheet(id, silent) {
+  const c = state.clusters.find((x) => x.id === id);
+  if (!c) { if (silent) closeSheet(); return; }
+  state.openId = id;
+  const cat = catById[c.cat];
+  const food = groupOf(c.cat) === "food";
+  $("#sheetCat").textContent = `${cat.emoji} ${cat.label}${food ? " · Essen" : ""}`;
+  $("#sheetTitle").textContent = c.label;
+  $("#sheetCount").textContent = c.value;
+  $("#sheetCountLabel").textContent = c.isDrink ? `${c.unit} insgesamt · von ${c.count} ${c.count === 1 ? "Person" : "Personen"}` : c.count === 1 ? "Person will das" : "Personen wollen das";
+  $("#sheetNames").innerHTML = c.people.map((p) => `<span class="chip ${p.key === state.me.key ? "me" : ""}">${esc(p.name)}${c.isDrink ? ` · ${p.qty}` : ""}</span>`).join("");
+  const notes = [];
+  const others = c.spellings.filter((s) => s.toLowerCase() !== c.label.toLowerCase());
+  if (others.length) notes.push(`Zusammengefasst aus: ${others.join(", ")}`);
+  const bringers = bringersOf(id);
+  if (bringers.length) notes.push("🎒 Bringt mit: " + bringers.map((b) => b.name).join(", "));
+  $("#sheetVariants").textContent = notes.join(" · ");
+  const btn = $("#sheetToggle");
+  const mine = isMine(c);
+  const sq = $("#sheetQty"), leave = $("#sheetLeave");
+  sq.hidden = !c.isDrink;
+  leave.hidden = !(c.isDrink && mine);
+  if (c.isDrink) {
+    const info = drinkInfo(c.label);
+    const myP = c.people.find((p) => p.key === state.me.key);
+    if (!silent || state.sheetQtyFor !== id) { state.sheetQty = myP ? myP.qty : info.def; state.sheetQtyFor = id; }
+    $("#sheetQtyLabel").textContent = mine ? `Deine Menge (${info.unitLong})` : `Wie viele ${info.unitLong} ca.?`;
+    $("#sheetQtyVal").textContent = state.sheetQty;
+    btn.disabled = false;
+    btn.className = "btn wide primary";
+    btn.textContent = mine ? `Auf ${state.sheetQty} ändern` : `Ich auch – ${state.sheetQty} ${info.unit} 🙋`;
+    btn.onclick = () => (mine ? setMyQty(c, state.sheetQty) : joinCluster(id, state.sheetQty));
+    leave.onclick = () => leaveCluster(id);
+  } else if (food && !iEat() && !mine) {
+    btn.textContent = "Nur für Mitesser 🍽️";
+    btn.className = "btn wide ghost";
+    btn.disabled = true;
+    btn.onclick = null;
+  } else {
+    btn.disabled = false;
+    btn.textContent = mine ? "Doch nicht 🙅" : "Ich auch! 🙋";
+    btn.className = "btn wide " + (mine ? "ghost" : "primary");
+    btn.onclick = () => (mine ? leaveCluster(id) : joinCluster(id));
+  }
+  const myBring = bringers.filter((b) => b.nameKey === state.me.key);
+  const bb = $("#sheetBring");
+  bb.textContent = myBring.length ? "Bring ich doch nicht mit" : "🎒 Bring ich mit";
+  bb.onclick = async () => {
+    if (myBring.length) { await Promise.all(myBring.map((b) => store.removeBring(b.id))); toast("Ausgetragen"); }
+    else { await store.addBring({ text: c.label, name: state.me.name, nameKey: state.me.key }); toast(`Danke! Du bringst ${c.label} mit 🎒`); celebrate(); }
+  };
+  $("#sheet").hidden = false;
+}
+function closeSheet() { state.openId = null; $("#sheet").hidden = true; }
+
+// ================= Einkaufslisten =================
+function currentList(tab = state.shopTab) {
+  const g = GROUPS[tab];
+  const guests = tab === "food" ? eaterKeys().length : Object.keys(users()).length;
+  const clusters = state.clusters.filter((c) => g.cats.includes(c.cat));
+  const brings = state.brings.filter((b) => bringGroup(b) === tab);
+  return buildShoppingList(clusters, brings, guests, state.data.overrides || {}, tab === "food" ? "pro Mitesser" : "pro Person");
+}
+
+function renderShop(force) {
+  const f = currentList("food"), p = currentList("party");
+  $("#shopTeaser").textContent = `🍽️ Essen ca. ${euro(f.sum)} (${euro(f.perPerson)} p. Mitesser) · 🥂 Getränke & Snacks ca. ${euro(p.sum)} (${euro(p.perPerson)} p. P.)`;
+  if (!state.shopOpen) return;
+  const ae = document.activeElement;
+  if (!force && ae && ae.closest && ae.closest("#shopList") && ae.matches("input.n")) return;
+  document.querySelectorAll("#shopTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.shopTab));
+  const food = state.shopTab === "food";
+  const list = food ? f : p;
+  $("#shopTitle").textContent = food ? "🛒 Einkauf Essen" : "🛒 Einkauf Getränke & Snacks";
+  $("#printTitle").textContent = `${food ? "Einkaufsliste Raclette-Essen" : "Einkaufsliste Getränke & Snacks"} · ${CONFIG.title} · ${CONFIG.address} · Stand ${new Date().toLocaleDateString("de-DE")}`;
+  $("#shopSum").innerHTML = `<div><b>${euro(list.sum)}</b><span>Summe (geschätzt)</span></div><div><b>${euro(list.perPerson)}</b><span>${food ? "pro Mitesser" : "pro Person"}</span></div><div><b>${list.guests}</b><span>${food ? "essen mit" : "Gäste"}</span></div>`;
+  let html = "";
+  for (const a of AISLES) {
+    const rows = list.rows.filter((r) => r.aisle === a.id).sort((x, y) => x.covered - y.covered || y.votes - x.votes);
+    if (!rows.length) continue;
+    const sub = rows.filter((r) => !r.covered).reduce((s, r) => s + r.total, 0);
+    html += `<div class="aisle"><h3>${a.label}<span>${euro(sub)}</span></h3>`;
+    html += rows.map((r) => {
+      const subTxt = r.covered
+        ? `🎒 bringt ${esc(r.bringers.map((b) => b.name).join(", "))} mit`
+        : `${r.isDrink ? `${r.servings} ${esc(r.servUnit)} gewünscht · ` : ""}für ${r.people} ${r.people === 1 ? "Person" : "Pers."}${r.people !== r.votes ? (food ? " (alle Mitesser)" : " (alle Gäste)") : ""}${r.edited ? ` · <span class="edited">angepasst</span> <button class="reset no-print" data-reset="${r.id}">zurücksetzen</button>` : ""}`;
+      return `<div class="row ${r.done ? "done" : ""} ${r.covered ? "covered" : ""}" data-id="${r.id}">
+        <input type="checkbox" ${r.done ? "checked" : ""} aria-label="${esc(r.label)} gekauft" />
+        <div><div class="name">${esc(r.label)}</div><div class="sub">${subTxt}</div></div>
+        <div class="qty"><input class="n" data-f="packs" inputmode="decimal" value="${r.packs}" aria-label="Anzahl" /> × ${packLabel(r.unit, r.pack)} à <input class="n p" data-f="price" inputmode="decimal" value="${r.price.toFixed(2).replace(".", ",")}" aria-label="Preis pro Packung" /> €</div>
+        <div class="tot">${euro(r.total)}</div>
+      </div>`;
+    }).join("");
+    html += `</div>`;
+  }
+  if (list.extraBrings.length)
+    html += `<div class="aisle"><h3>🎒 Wird zusätzlich mitgebracht<span></span></h3>${list.extraBrings.map((b) => `<div class="row covered" style="opacity:.85"><span>🎒</span><div><div class="name">${esc(b.text)}</div><div class="sub">${esc(b.name)}</div></div><div></div><div></div></div>`).join("")}</div>`;
+  if (!html) html = `<p class="muted">Noch keine Einträge in diesem Bereich.</p>`;
+  $("#shopList").innerHTML = html;
+}
+
+// ================= UI-Events =================
+function bindUI() {
+  const ln = $("#loginName"), hint = $("#loginHint");
+  ln.addEventListener("input", () => {
+    const k = nameKey(ln.value);
+    if (!k) { hint.innerHTML = "&nbsp;"; hint.className = "hint"; return; }
+    if (users()[k]) { hint.textContent = `✓ Willkommen zurück, ${users()[k].name}!`; hint.className = "hint ok"; }
+    else { hint.textContent = "Neuer Name – wird angelegt"; hint.className = "hint"; }
+  });
+  $("#loginForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = ln.value.trim().replace(/\s+/g, " ").slice(0, 24);
+    const k = nameKey(name);
+    if (!k) return;
+    if (!users()[k]) {
+      try { await store.addUser(k, name); }
+      catch (e) { if (!users()[k]) { hint.textContent = "Hat nicht geklappt – nochmal versuchen?"; return; } }
+      users()[k] = users()[k] || { name };
+    }
+    afterName(k);
+  });
+  $("#eatYes").addEventListener("click", () => chooseEat(true));
+  $("#eatNo").addEventListener("click", () => chooseEat(false));
+  $("#eatCancel").addEventListener("click", () => { state.pendingKey = null; $("#login").hidden = true; });
+  $("#eatPill").addEventListener("click", () => showEatStep(state.me.key, true));
+  $("#logout").addEventListener("click", () => { localStorage.removeItem("silvester-me"); state.me = null; ln.value = ""; hint.innerHTML = "&nbsp;"; showLogin(); });
+
+  $("#mine").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-del]");
+    if (b) store.removeEntry(b.dataset.del);
+  });
+  $("#sheetClose").addEventListener("click", closeSheet);
+  $("#sheetQty").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-d]");
+    if (!b || !state.openId) return;
+    state.sheetQty = Math.max(1, Math.min(50, (state.sheetQty || 1) + Number(b.dataset.d)));
+    openSheet(state.openId, true);
+  });
+  $("#sheet").addEventListener("click", (ev) => { if (ev.target.id === "sheet") closeSheet(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeSheet(); });
+  let rt;
+  window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.me && renderGroups(), 150); });
+  $("#polaroid").addEventListener("click", () => celebrate());
+
+  // Mitbringen
+  const bi = $("#bringInput");
+  bi.addEventListener("input", () => {
+    const v = bi.value.trim();
+    const id = v && bringClusterId(v);
+    const c = id && state.clusters.find((x) => x.id === id);
+    $("#bringDetected").innerHTML = c ? `Wird bei <b>${esc(c.label)}</b> von der Einkaufsliste abgezogen` : v ? "Kommt auf die Mitbring-Liste" : "";
+  });
+  $("#bringForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const v = bi.value.trim().replace(/\s+/g, " ").slice(0, 60);
+    if (!v) return;
+    bi.value = ""; $("#bringDetected").innerHTML = "";
+    await store.addBring({ text: v, name: state.me.name, nameKey: state.me.key });
+    toast(`Danke! ${v} kommt mit 🎒`);
+    celebrate();
+  });
+  $("#bringList").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-unbring]");
+    if (b) store.removeBring(b.dataset.unbring);
+  });
+
+  // Einkaufslisten
+  const openShop = (tab) => { state.shopTab = tab; state.shopOpen = true; $("#shop").hidden = false; document.body.style.overflow = "hidden"; renderShop(true); };
+  $("#openShopFood").addEventListener("click", () => openShop("food"));
+  $("#openShopParty").addEventListener("click", () => openShop("party"));
+  $("#shopTabs").addEventListener("click", (ev) => { const b = ev.target.closest("[data-tab]"); if (b) { state.shopTab = b.dataset.tab; renderShop(true); } });
+  $("#shopClose").addEventListener("click", () => { state.shopOpen = false; $("#shop").hidden = true; document.body.style.overflow = ""; });
+  const sl = $("#shopList");
+  sl.addEventListener("change", (ev) => {
+    const el = ev.target, id = el.closest(".row")?.dataset.id;
+    if (!id) return;
+    if (el.type === "checkbox") store.setOverride(id, { done: el.checked });
+    else if (el.classList.contains("n")) {
+      const v = parseFloat(String(el.value).replace(",", "."));
+      store.setOverride(id, { [el.dataset.f]: Number.isFinite(v) && v >= 0 ? v : null });
+    }
+  });
+  sl.addEventListener("focusout", () => setTimeout(() => renderShop(), 0));
+  sl.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-reset]");
+    if (b) store.setOverride(b.dataset.reset, { packs: null, price: null });
+  });
+  const fileBase = () => (state.shopTab === "food" ? "Silvester-Einkauf-Essen" : "Silvester-Einkauf-Getraenke-Snacks");
+  $("#exCSV").addEventListener("click", () => {
+    const blob = new Blob([toCSV(currentList())], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileBase() + ".csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  $("#exPrint").addEventListener("click", () => window.print());
+  $("#exText").addEventListener("click", async () => {
+    const title = (state.shopTab === "food" ? "Raclette-Essen · " : "Getränke & Snacks · ") + CONFIG.title;
+    const txt = toText(currentList(), title);
+    try { await navigator.clipboard.writeText(txt); toast("Kopiert – ab in die Gruppe 📋"); }
+    catch { if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else prompt("Zum Kopieren:", txt); }
   });
 }
 
@@ -186,10 +622,10 @@ function drawBubbles(svgEl, items, cat) {
   if (!items.length) { svg.attr("height", 0).selectAll("*").remove(); return; }
   const n = items.length;
   const H = Math.max(200, Math.min(W * (W < 600 ? 1.05 : 0.6), 120 + n * 55));
-  const total = items.reduce((s, c) => s + c.count, 0);
+  const total = items.reduce((s, c) => s + c.value, 0);
   let k = Math.sqrt((0.5 * W * H) / (Math.PI * total));
   const maxR = Math.min(W, H) / 2.15;
-  const rOf = (c) => Math.max(26, Math.min(maxR, k * Math.sqrt(c.count)));
+  const rOf = (c) => Math.max(26, Math.min(maxR, k * Math.sqrt(c.value)));
 
   const prev = positions[cat.id] || {};
   const nodes = items.map((c) => {
@@ -234,7 +670,7 @@ function drawBubbles(svgEl, items, cat) {
   enter.append("text").attr("class", "bring-badge");
 
   const all = enter.merge(sel);
-  all.attr("aria-label", (d) => `${d.c.label}: ${d.c.count} ${d.c.count === 1 ? "Person" : "Personen"}`);
+  all.attr("aria-label", (d) => d.c.isDrink ? `${d.c.label}: ${d.c.value} ${d.c.unit} von ${d.c.count} Pers.` : `${d.c.label}: ${d.c.count} ${d.c.count === 1 ? "Person" : "Personen"}`);
   all.transition(t).attr("transform", (d) => `translate(${d.x},${d.y}) scale(1)`);
   all.select("circle.ball").transition(t).attr("r", (d) => d.r);
   all.select("circle.mine-ring").attr("opacity", (d) => (isMine(d.c) ? 0.9 : 0)).transition(t).attr("r", (d) => d.r - 5);
@@ -247,240 +683,7 @@ function drawBubbles(svgEl, items, cat) {
   all.select("text.bring-badge").text((d) => (bringersOf(d.id).length ? "🎒" : "")).attr("y", (d) => -d.r * 0.62).attr("font-size", (d) => Math.max(12, d.r / 4));
   all.select("text.cnt").each(function (d) {
     const fs = Math.max(14, Math.min(54, d.r / 1.9));
-    d3.select(this).text(d.c.count).attr("font-size", fs).attr("y", d.r * 0.3);
-  });
-}
-
-function renderLists() {
-  const mine = Object.entries(state.data.entries)
-    .filter(([, e]) => e.nameKey === state.me.key)
-    .sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
-  $("#mineCount").textContent = mine.length;
-  $("#mine").innerHTML = mine.length
-    ? mine.map(([id, e]) => {
-        const cl = state.clusters.find((c) => c.entries.some((x) => x.id === id));
-        const cat = catById[cl?.cat || e.cat] || catById.sonstiges;
-        return `<li><span class="dot" style="background:${cat.color}"></span><span class="t">${esc(e.text)}</span><button data-del="${id}" aria-label="Entfernen">✕</button></li>`;
-      }).join("")
-    : `<li class="muted">Noch nichts eingetragen.</li>`;
-
-  const users = Object.entries(state.data.users).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
-  $("#guestCount").textContent = users.length;
-  $("#guests").innerHTML = users.map(([k, u]) => `<span class="chip ${k === state.me.key ? "me" : ""}">${esc(u.name)}</span>`).join("");
-}
-
-// ================= Eingabe =================
-function buildCatPicker() {
-  $("#catPicker").innerHTML = CATEGORIES.map(
-    (c) => `<button type="button" class="cat" role="radio" data-cat="${c.id}" style="--c:${c.color}" aria-checked="${c.id === state.cat}">${c.emoji} ${c.label}</button>`
-  ).join("");
-}
-function setCat(id) {
-  state.cat = id;
-  document.querySelectorAll("#catPicker .cat").forEach((b) => b.setAttribute("aria-checked", b.dataset.cat === id));
-}
-function buildFilter() {
-  const opts = [{ id: "all", label: "Alles", emoji: "✨" }, ...CATEGORIES];
-  $("#filter").innerHTML = opts.map((c) => `<button data-f="${c.id}" class="${c.id === state.filter ? "on" : ""}">${c.emoji} ${c.id === "all" ? c.label : c.short}</button>`).join("");
-}
-
-function updateDetected() {
-  const val = $("#addInput").value;
-  const det = $("#detected"), sug = $("#suggestions");
-  if (!val.trim()) { det.innerHTML = ""; sug.innerHTML = ""; return; }
-  const hit = findCluster(val);
-  if (hit) {
-    if (!state.catManual) setCat(hit.cat);
-    const cat = catById[hit.cat];
-    if (hit.virtual) det.innerHTML = `Erkannt: <b>${esc(hit.label)}</b> · ${cat.emoji} ${cat.label}`;
-    else det.innerHTML = isMine(hit)
-      ? `<b>${esc(hit.label)}</b> hast du schon drin 👍`
-      : `Kommt in die Bubble <b>${esc(hit.label)}</b> (${hit.count}) · ${cat.emoji}`;
-  } else det.innerHTML = `Neue Bubble · Kategorie unten wählen`;
-
-  // Vorschläge aus vorhandenen Bubbles
-  const q = stemOf(val), ql = val.trim().toLowerCase();
-  const list = state.clusters
-    .filter((c) => c !== hit && !isMine(c) && (c.label.toLowerCase().includes(ql) || c.stem.startsWith(q) || c.spellings.some((s) => s.toLowerCase().includes(ql))))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 5);
-  sug.innerHTML = list.map((c) => `<button type="button" class="sugg" data-join="${c.id}">＋ ${esc(c.label)} · ${c.count}</button>`).join("");
-}
-
-async function addItem(text, cat) {
-  text = text.trim().replace(/\s+/g, " ").slice(0, 40);
-  if (!text) return;
-  const hit = findCluster(text);
-  if (hit && !hit.virtual && isMine(hit)) { toast(`${hit.label} hast du schon 👍`); return; }
-  const useCat = hit ? hit.cat : cat;
-  await store.addEntry({ text, cat: useCat, name: state.me.name, nameKey: state.me.key });
-  toast(`${hit ? hit.label : text} eingetragen 🎉`);
-  celebrate();
-}
-
-async function joinCluster(id) {
-  const c = state.clusters.find((x) => x.id === id);
-  if (!c || isMine(c)) return;
-  await store.addEntry({ text: c.label, cat: c.cat, name: state.me.name, nameKey: state.me.key });
-  toast(`Bei ${c.label} dabei 🎉`);
-  celebrate();
-}
-
-async function leaveCluster(id) {
-  const c = state.clusters.find((x) => x.id === id);
-  if (!c) return;
-  const mine = c.entries.filter((e) => e.nameKey === state.me.key);
-  await Promise.all(mine.map((e) => store.removeEntry(e.id)));
-  toast(`${c.label} entfernt`);
-}
-
-// ================= Detail-Sheet =================
-function openSheet(id, silent) {
-  const c = state.clusters.find((x) => x.id === id);
-  if (!c) { if (silent) closeSheet(); return; }
-  state.openId = id;
-  const cat = catById[c.cat];
-  $("#sheetCat").textContent = `${cat.emoji} ${cat.label}`;
-  $("#sheetTitle").textContent = c.label;
-  $("#sheetCount").textContent = c.count;
-  $("#sheetCountLabel").textContent = c.count === 1 ? "Person will das" : "Personen wollen das";
-  $("#sheetNames").innerHTML = c.people.map((p) => `<span class="chip ${p.key === state.me.key ? "me" : ""}">${esc(p.name)}</span>`).join("");
-  const others = c.spellings.filter((s) => s.toLowerCase() !== c.label.toLowerCase());
-  $("#sheetVariants").textContent = others.length ? `Zusammengefasst aus: ${others.join(", ")}` : "";
-  const btn = $("#sheetToggle");
-  const mine = isMine(c);
-  btn.textContent = mine ? "Doch nicht 🙅" : "Ich auch! 🙋";
-  btn.className = "btn wide " + (mine ? "ghost" : "primary");
-  btn.onclick = () => (mine ? leaveCluster(id) : joinCluster(id));
-  const bringers = bringersOf(id);
-  const myBring = bringers.filter((b) => b.nameKey === state.me.key);
-  if (bringers.length) $("#sheetVariants").textContent = ($("#sheetVariants").textContent ? $("#sheetVariants").textContent + " · " : "") + "🎒 Bringt mit: " + bringers.map((b) => b.name).join(", ");
-  const bb = $("#sheetBring");
-  bb.textContent = myBring.length ? "Bring ich doch nicht mit" : "🎒 Bring ich mit";
-  bb.onclick = async () => {
-    if (myBring.length) { await Promise.all(myBring.map((b) => store.removeBring(b.id))); toast("Ausgetragen"); }
-    else { await store.addBring({ text: c.label, name: state.me.name, nameKey: state.me.key }); toast(`Danke! Du bringst ${c.label} mit 🎒`); celebrate(); }
-  };
-  $("#sheet").hidden = false;
-}
-function closeSheet() { state.openId = null; $("#sheet").hidden = true; }
-
-// ================= UI-Events =================
-function bindUI() {
-  const ln = $("#loginName"), hint = $("#loginHint");
-  ln.addEventListener("input", () => {
-    const k = nameKey(ln.value);
-    if (!k) { hint.innerHTML = "&nbsp;"; hint.className = "hint"; return; }
-    if (state.data.users[k]) { hint.textContent = `✓ Willkommen zurück, ${state.data.users[k].name}!`; hint.className = "hint ok"; }
-    else { hint.textContent = "Neuer Name – wird angelegt"; hint.className = "hint"; }
-  });
-  $("#loginForm").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const name = ln.value.trim().replace(/\s+/g, " ").slice(0, 24);
-    const k = nameKey(name);
-    if (!k) return;
-    if (!state.data.users[k]) {
-      try { await store.addUser(k, name); }
-      catch (e) { if (!state.data.users[k]) { hint.textContent = "Hat nicht geklappt – nochmal versuchen?"; return; } }
-      state.data.users[k] = state.data.users[k] || { name };
-    }
-    login(k);
-    celebrate("Hallo " + state.data.users[k].name + "!");
-  });
-  $("#logout").addEventListener("click", () => { localStorage.removeItem("silvester-me"); state.me = null; ln.value = ""; hint.innerHTML = "&nbsp;"; showLogin(); });
-
-  const input = $("#addInput");
-  input.addEventListener("input", updateDetected);
-  $("#addForm").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const v = input.value;
-    input.value = "";
-    state.catManual = false;
-    updateDetected();
-    await addItem(v, state.cat);
-    input.focus();
-  });
-  $("#catPicker").addEventListener("click", (ev) => {
-    const b = ev.target.closest(".cat");
-    if (b) { setCat(b.dataset.cat); state.catManual = true; }
-  });
-  $("#suggestions").addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-join]");
-    if (b) { joinCluster(b.dataset.join); input.value = ""; updateDetected(); }
-  });
-  $("#filter").addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-f]");
-    if (!b) return;
-    state.filter = b.dataset.f;
-    document.querySelectorAll("#filter button").forEach((x) => x.classList.toggle("on", x === b));
-    renderBoards();
-  });
-  $("#mine").addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-del]");
-    if (b) store.removeEntry(b.dataset.del);
-  });
-  $("#sheetClose").addEventListener("click", closeSheet);
-  $("#sheet").addEventListener("click", (ev) => { if (ev.target.id === "sheet") closeSheet(); });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeSheet(); });
-
-  let rt;
-  window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.me && renderBoards(), 150); });
-
-  $("#polaroid").addEventListener("click", () => celebrate());
-
-  // Mitbringen
-  const bi = $("#bringInput");
-  bi.addEventListener("input", () => {
-    const v = bi.value.trim();
-    const id = v && bringClusterId(v);
-    const c = id && state.clusters.find((x) => x.id === id);
-    $("#bringDetected").innerHTML = c ? `Wird bei <b>${esc(c.label)}</b> von der Einkaufsliste abgezogen` : v ? "Kommt auf die Mitbring-Liste" : "";
-  });
-  $("#bringForm").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const v = bi.value.trim().replace(/\s+/g, " ").slice(0, 60);
-    if (!v) return;
-    bi.value = ""; $("#bringDetected").innerHTML = "";
-    await store.addBring({ text: v, name: state.me.name, nameKey: state.me.key });
-    toast(`Danke! ${v} kommt mit 🎒`);
-    celebrate();
-  });
-  $("#bringList").addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-unbring]");
-    if (b) store.removeBring(b.dataset.unbring);
-  });
-
-  // Einkaufsliste
-  $("#openShop").addEventListener("click", () => { state.shopOpen = true; $("#shop").hidden = false; document.body.style.overflow = "hidden"; renderShop(true); });
-  $("#shopClose").addEventListener("click", () => { state.shopOpen = false; $("#shop").hidden = true; document.body.style.overflow = ""; });
-  const sl = $("#shopList");
-  sl.addEventListener("change", (ev) => {
-    const el = ev.target, id = el.closest(".row")?.dataset.id;
-    if (!id) return;
-    if (el.type === "checkbox") store.setOverride(id, { done: el.checked });
-    else if (el.classList.contains("n")) {
-      const v = parseFloat(String(el.value).replace(",", "."));
-      store.setOverride(id, { [el.dataset.f]: Number.isFinite(v) && v >= 0 ? v : null });
-    }
-  });
-  sl.addEventListener("focusout", () => setTimeout(() => renderShop(), 0));
-  sl.addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-reset]");
-    if (b) store.setOverride(b.dataset.reset, { packs: null, price: null });
-  });
-  $("#exCSV").addEventListener("click", () => {
-    const blob = new Blob([toCSV(currentList())], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "Silvester-Einkaufsliste.csv";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  });
-  $("#exPrint").addEventListener("click", () => window.print());
-  $("#exText").addEventListener("click", async () => {
-    const txt = toText(currentList(), CONFIG.title);
-    try { await navigator.clipboard.writeText(txt); toast("Kopiert – ab in die Gruppe 📋"); }
-    catch { if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else prompt("Zum Kopieren:", txt); }
+    d3.select(this).text(d.c.value).attr("font-size", fs).attr("y", d.r * 0.3);
   });
 }
 
@@ -498,43 +701,6 @@ function renderBring() {
     : `<p class="muted small">Noch bringt niemand etwas mit.</p>`;
 }
 
-// ================= Einkaufsliste =================
-function currentList() {
-  return buildShoppingList(state.clusters, state.brings, Object.keys(state.data.users).length, state.data.overrides || {});
-}
-
-function renderShop(force) {
-  const list = currentList();
-  $("#shopTeaser").textContent = list.rows.length ? `${list.rows.filter((r) => !r.covered).length} Artikel · ca. ${euro(list.sum)} · ${euro(list.perPerson)} p. P.` : "Mengen, Preise, Export";
-  if (!state.shopOpen) return;
-  const ae = document.activeElement;
-  if (!force && ae && ae.closest && ae.closest("#shopList") && ae.matches("input.n")) return; // nicht beim Tippen neu zeichnen
-  $("#printTitle").textContent = `${CONFIG.title} · ${CONFIG.address} · Stand ${new Date().toLocaleDateString("de-DE")}`;
-  $("#shopSum").innerHTML = `<div><b>${euro(list.sum)}</b><span>Summe (geschätzt)</span></div><div><b>${euro(list.perPerson)}</b><span>pro Person</span></div><div><b>${list.guests}</b><span>Gäste</span></div>`;
-  let html = "";
-  for (const a of AISLES) {
-    const rows = list.rows.filter((r) => r.aisle === a.id).sort((x, y) => x.covered - y.covered || y.votes - x.votes);
-    if (!rows.length) continue;
-    const sub = rows.filter((r) => !r.covered).reduce((s, r) => s + r.total, 0);
-    html += `<div class="aisle"><h3>${a.label}<span>${euro(sub)}</span></h3>`;
-    html += rows.map((r) => {
-      const subTxt = r.covered
-        ? `🎒 bringt ${esc(r.bringers.map((b) => b.name).join(", "))} mit`
-        : `für ${r.people} ${r.people === 1 ? "Person" : "Pers."}${r.people !== r.votes ? " (alle Gäste)" : ""}${r.edited ? ` · <span class="edited">angepasst</span> <button class="reset no-print" data-reset="${r.id}">zurücksetzen</button>` : ""}`;
-      return `<div class="row ${r.done ? "done" : ""} ${r.covered ? "covered" : ""}" data-id="${r.id}">
-        <input type="checkbox" ${r.done ? "checked" : ""} aria-label="${esc(r.label)} gekauft" />
-        <div><div class="name">${esc(r.label)}</div><div class="sub">${subTxt}</div></div>
-        <div class="qty"><input class="n" data-f="packs" inputmode="decimal" value="${r.packs}" aria-label="Anzahl" /> × ${packLabel(r.unit, r.pack)} à <input class="n p" data-f="price" inputmode="decimal" value="${r.price.toFixed(2).replace(".", ",")}" aria-label="Preis pro Packung" /> €</div>
-        <div class="tot">${euro(r.total)}</div>
-      </div>`;
-    }).join("");
-    html += `</div>`;
-  }
-  if (list.extraBrings.length)
-    html += `<div class="aisle"><h3>🎒 Wird zusätzlich mitgebracht<span></span></h3>${list.extraBrings.map((b) => `<div class="row covered" style="opacity:.85"><span>🎒</span><div><div class="name">${esc(b.text)}</div><div class="sub">${esc(b.name)}</div></div><div></div><div></div></div>`).join("")}</div>`;
-  if (!html) html = `<p class="muted">Noch keine Einträge – sobald Wünsche drin sind, erscheint hier die Liste.</p>`;
-  $("#shopList").innerHTML = html;
-}
 
 // ================= Gimmicks =================
 const SAYS = ["Mehr Käse!", "Ananas? Mutig.", "Guter Geschmack 👌", "Ich bring nix mit 😇", "Raclette > alles", "Prost Neujahr!", "Approved ✓", "Läuft bei dir.", "Noch mehr Käse!"];

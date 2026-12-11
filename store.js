@@ -31,6 +31,8 @@ async function firebaseStore(databaseURL, onData) {
     addUser: (key, name) => set(ref(db, `${ROOT}/users/${key}`), { name, ts: serverTimestamp() }),
     addEntry: (entry) => push(ref(db, `${ROOT}/entries`), { ...entry, ts: serverTimestamp() }),
     removeEntry: (id) => remove(ref(db, `${ROOT}/entries/${id}`)),
+    setEats: (key, eats) => set(ref(db, `${ROOT}/users/${key}/eats`), eats),
+    updateEntry: (id, obj) => update(ref(db, `${ROOT}/entries/${id}`), obj),
     addBring: (b) => push(ref(db, `${ROOT}/bring`), { ...b, ts: serverTimestamp() }),
     removeBring: (id) => remove(ref(db, `${ROOT}/bring/${id}`)),
     setOverride: (key, obj) => update(ref(db, `${ROOT}/overrides/${key}`), obj),
@@ -56,6 +58,8 @@ function localStore(onData) {
     addUser: async (key, name) => { const d = read(); d.users[key] = { name, ts: Date.now() }; write(d); },
     addEntry: async (entry) => { const d = read(); d.entries[id()] = { ...entry, ts: Date.now() }; write(d); },
     removeEntry: async (eid) => { const d = read(); delete d.entries[eid]; write(d); },
+    setEats: async (key, eats) => { const d = read(); if (d.users[key]) { d.users[key].eats = eats; write(d); } },
+    updateEntry: async (eid, obj) => { const d = read(); if (d.entries[eid]) { Object.assign(d.entries[eid], obj); write(d); } },
     addBring: async (b) => { const d = read(); d.bring[id()] = { ...b, ts: Date.now() }; write(d); },
     removeBring: async (bid) => { const d = read(); delete d.bring[bid]; write(d); },
     setOverride: async (key, obj) => {

@@ -116,6 +116,21 @@ const DEFAULT = {
   sonstiges: [0, "Pck", 1, 2.99, "sonst"],
 };
 
+// Getränke: Portionsgröße (ml), Einheit für die Abfrage, Vorschlag
+const DRINKS = {
+  "Bier": [500, "Flaschen (0,5 l)", 8], "Radler": [500, "Flaschen (0,5 l)", 4], "Mate": [500, "Flaschen (0,5 l)", 2],
+  "Energy": [250, "Dosen", 1],
+  "Sekt": [100, "Gläser", 2], "Champagner": [100, "Gläser", 2], "Prosecco": [100, "Gläser", 2],
+  "Rotwein": [200, "Gläser", 3], "Weißwein": [200, "Gläser", 3], "Rosé": [200, "Gläser", 3], "Wein": [200, "Gläser", 3], "Hugo": [200, "Gläser", 2],
+  "Glühwein": [200, "Tassen", 2], "Kinderpunsch": [200, "Tassen", 2],
+  "Vodka": [40, "Drinks/Shots", 3], "Gin": [40, "Drinks", 3], "Rum": [40, "Drinks", 3], "Jägermeister": [20, "Shots", 3],
+  "Pfeffi": [20, "Shots", 3], "Tequila": [20, "Shots", 3], "Aperol Spritz": [100, "Gläser", 3],
+};
+export function drinkInfo(label) {
+  const d = DRINKS[label] || [300, "Gläser (0,3 l)", 3];
+  return { serving: d[0], unit: d[1].replace(/ \(.*\)/, ""), unitLong: d[1], def: d[2] };
+}
+
 export const AISLES = [
   { id: "gemuese", label: "🥦 Obst & Gemüse" },
   { id: "kuehl", label: "🧊 Kühlregal & Fleisch" },
@@ -137,17 +152,22 @@ export function packLabel(unit, pack) {
 }
 
 // clusters: aus app.js; brings: [{id,text,name,nameKey,clusterId}]; overrides: {clusterId:{packs,price,done}}
-export function buildShoppingList(clusters, brings, guests, overrides) {
+export function buildShoppingList(clusters, brings, guests, overrides, perLabel = "pro Person") {
   const rows = clusters.map((c) => {
     const [pp, unit, pack, price0, aisle, all] = T[c.label] || DEFAULT[c.cat] || DEFAULT.sonstiges;
-    const people = all ? Math.max(c.count, guests) : c.count;
-    const auto = pp > 0 ? Math.max(1, Math.ceil((people * pp) / pack)) : 1;
+    const isDrink = c.cat === "getraenke";
+    const people = isDrink ? c.count : all ? Math.max(c.count, guests) : c.count;
+    const servings = isDrink ? c.value : 0;
+    const dinfo = isDrink ? drinkInfo(c.label) : null;
+    const auto = isDrink
+      ? Math.max(1, Math.ceil((servings * dinfo.serving) / pack))
+      : pp > 0 ? Math.max(1, Math.ceil((people * pp) / pack)) : 1;
     const o = overrides[c.id] || {};
     const packs = Number.isFinite(o.packs) ? o.packs : auto;
     const price = Number.isFinite(o.price) ? o.price : price0;
     const bringers = brings.filter((b) => b.clusterId === c.id);
     return {
-      id: c.id, label: c.label, cat: c.cat, aisle, people, votes: c.count, unit, pack, packs, auto, price,
+      id: c.id, label: c.label, cat: c.cat, aisle, people, votes: c.count, isDrink, servings, servUnit: dinfo?.unit, unit, pack, packs, auto, price,
       edited: Number.isFinite(o.packs) || Number.isFinite(o.price), done: !!o.done,
       bringers, covered: bringers.length > 0, total: packs * price,
     };
@@ -155,20 +175,20 @@ export function buildShoppingList(clusters, brings, guests, overrides) {
   const toBuy = rows.filter((r) => !r.covered);
   const sum = toBuy.reduce((s, r) => s + r.total, 0);
   const extraBrings = brings.filter((b) => !b.clusterId);
-  return { rows, sum, perPerson: guests ? sum / guests : sum, guests, extraBrings };
+  return { rows, sum, perPerson: guests ? sum / guests : sum, guests, extraBrings, perLabel };
 }
 
 export function toCSV(list) {
   const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
   const d = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
-  const lines = [["Bereich", "Artikel", "Personen", "Packungen", "Packungsgröße", "Preis/Packung", "Summe", "Bringt mit", "Gekauft"].join(";")];
+  const lines = [["Bereich", "Artikel", "Personen", "Gewünschte Menge", "Packungen", "Packungsgröße", "Preis/Packung", "Summe", "Bringt mit", "Gekauft"].join(";")];
   for (const a of AISLES)
     for (const r of list.rows.filter((r) => r.aisle === a.id))
-      lines.push([q(a.label.slice(3)), q(r.label), r.people, r.packs, q(packLabel(r.unit, r.pack)), d(r.price), r.covered ? "0" : d(r.total), q(r.bringers.map((b) => b.name).join(", ")), r.done ? "ja" : ""].join(";"));
-  for (const b of list.extraBrings) lines.push([q("Wird mitgebracht"), q(b.text), "", "", "", "", "0", q(b.name), ""].join(";"));
+      lines.push([q(a.label.slice(3)), q(r.label), r.people, r.isDrink ? q(`${r.servings} ${r.servUnit}`) : "", r.packs, q(packLabel(r.unit, r.pack)), d(r.price), r.covered ? "0" : d(r.total), q(r.bringers.map((b) => b.name).join(", ")), r.done ? "ja" : ""].join(";"));
+  for (const b of list.extraBrings) lines.push([q("Wird mitgebracht"), q(b.text), "", "", "", "", "", "0", q(b.name), ""].join(";"));
   lines.push("");
-  lines.push([q("Summe"), "", "", "", "", "", d(list.sum)].join(";"));
-  lines.push([q(`Pro Person (${list.guests} Gäste)`), "", "", "", "", "", d(list.perPerson)].join(";"));
+  lines.push([q("Summe"), "", "", "", "", "", "", d(list.sum)].join(";"));
+  lines.push([q(`${list.perLabel} (${list.guests})`), "", "", "", "", "", "", d(list.perPerson)].join(";"));
   return "﻿" + lines.join("\r\n");
 }
 
@@ -178,10 +198,10 @@ export function toText(list, title) {
     const rows = list.rows.filter((r) => r.aisle === a.id && !r.covered);
     if (!rows.length) continue;
     out += `\n${a.label}\n`;
-    rows.forEach((r) => (out += `${r.done ? "✅" : "▫️"} ${r.label}: ${r.packs} × ${packLabel(r.unit, r.pack)} (≈ ${euro(r.total)})\n`));
+    rows.forEach((r) => (out += `${r.done ? "✅" : "▫️"} ${r.label}: ${r.packs} × ${packLabel(r.unit, r.pack)}${r.isDrink ? ` (${r.servings} ${r.servUnit})` : ""} (≈ ${euro(r.total)})\n`));
   }
   const br = [...list.rows.filter((r) => r.covered).map((r) => `${r.label} (${r.bringers.map((b) => b.name).join(", ")})`), ...list.extraBrings.map((b) => `${b.text} (${b.name})`)];
   if (br.length) out += `\n🎒 Wird mitgebracht\n${br.map((s) => "• " + s).join("\n")}\n`;
-  out += `\n💶 Summe ca. ${euro(list.sum)} · ${euro(list.perPerson)} pro Person (${list.guests} Gäste)`;
+  out += `\n💶 Summe ca. ${euro(list.sum)} · ${euro(list.perPerson)} ${list.perLabel} (${list.guests})`;
   return out;
 }

@@ -229,3 +229,36 @@ details[open] summary::after { transform: rotate(180deg); }
   .row .sub, .aisle h3 span, .shop-sum span { color: #444; }
   .row { break-inside: avoid; }
 }
+
+/* Bereiche Essen / Party */
+.group { margin: 10px 0 30px; padding: 16px 12px 4px; border-radius: 28px; border: 1px solid var(--line); }
+.group-food { background: linear-gradient(180deg, rgba(247, 197, 72, 0.10), rgba(247, 197, 72, 0.02)); border-color: rgba(247, 197, 72, 0.35); }
+.group-party { background: linear-gradient(180deg, rgba(94, 200, 255, 0.10), rgba(94, 200, 255, 0.02)); border-color: rgba(94, 200, 255, 0.35); }
+.group-head { padding: 0 6px 12px; }
+.group-head h2 { font-size: 1.7rem; }
+.group-head p { margin: 4px 0 0; }
+.add-card h3 { font-size: 1.2rem; }
+.add-card .add-row { margin-top: 10px; }
+.board-head h3 { font-size: 1.15rem; }
+.locked { border-style: dashed; }
+.locked p { margin: 6px 0 0; }
+.teaser { text-align: center; margin: -6px 0 18px; }
+.eat-pill { font: inherit; font-size: 0.85rem; color: var(--text); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.eat-pill.eats { border-color: rgba(247, 197, 72, 0.6); }
+.choice { width: 100%; margin-top: 10px; padding: 15px; font-size: 1.05rem; }
+#eatCancel { margin-top: 12px; }
+#guestSplit { margin: 10px 0 0; }
+
+/* Mengen-Auswahl */
+.qty-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; background: rgba(94, 200, 255, 0.1); border: 1px solid rgba(94, 200, 255, 0.35); border-radius: 14px; padding: 8px 8px 8px 14px; }
+.qty-pick .ql, #sheetQtyLabel { font-size: 0.92rem; }
+.stepper { display: flex; align-items: center; gap: 4px; }
+.stepper button { width: 38px; height: 38px; border-radius: 12px; border: 0; background: rgba(255, 255, 255, 0.14); color: var(--text); font-size: 1.3rem; font-weight: 700; cursor: pointer; }
+.stepper b { min-width: 36px; text-align: center; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.sheet-qty { margin-top: 14px; }
+.leave { display: block; margin: 12px auto 0; }
+
+/* Tabs Einkauf */
+.shop-tabs { display: flex; gap: 6px; margin: 4px 0 10px; }
+.shop-tabs button { flex: 1; font: inherit; font-weight: 700; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px; cursor: pointer; }
+.shop-tabs button.on { background: var(--text); color: #1b1238; }

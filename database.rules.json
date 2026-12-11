@@ -5,13 +5,15 @@
       "users": {
         "$key": {
           ".write": "!data.exists()",
-          ".validate": "newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length <= 24"
+          ".validate": "newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length <= 24",
+          "eats": { ".write": "data.parent().exists()", ".validate": "newData.isBoolean()" }
         }
       },
       "entries": {
         "$id": {
           ".write": true,
-          ".validate": "newData.hasChildren(['text','cat','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 40"
+          ".validate": "newData.hasChildren(['text','cat','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 40",
+          "qty": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 99" }
         }
       },
       "bring": {
