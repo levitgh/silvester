@@ -1,13 +1,16 @@
-import { CONFIG } from "./config.js?v=2";
-import { createStore } from "./store.js?v=2";
-import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=2";
+import { CONFIG } from "./config.js?v=3";
+import { createStore } from "./store.js?v=3";
+import { CATEGORIES, catById, resolveItem, fuzzy, stemOf } from "./matcher.js?v=3";
+import { buildShoppingList, AISLES, euro, packLabel, toCSV, toText } from "./shopping.js?v=3";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nameKey = (n) => n.trim().replace(/\s+/g, " ").toLowerCase().replace(/[.#$\[\]\/]/g, "_");
 
 const state = {
-  data: { users: {}, entries: {} },
+  data: { users: {}, entries: {}, bring: {}, overrides: {} },
+  brings: [],
+  shopOpen: false,
   me: null, // { key, name }
   clusters: [],
   cat: "raclette",
@@ -122,14 +125,33 @@ function findCluster(text) {
   return best;
 }
 
+// "2 Flaschen Sekt" -> "Sekt"
+const stripQty = (t) => String(t).trim()
+  .replace(/^(ca\.?\s*)?\d+([.,]\d+)?\s*(x|×)?\s*/i, "")
+  .replace(/^(ein|eine|einen|zwei|drei|vier|fünf|paar|ein paar)\s+/i, "")
+  .replace(/^(flaschen?|packungen?|packs?|pck\.?|tüten?|kisten?|kasten|kästen|dosen?|gläser|glas|kg|g|l|liter|stück|stk\.?|beutel|becher|tafeln?|netze?|bund)\s+/i, "");
+
+function bringClusterId(text) {
+  const c = findCluster(stripQty(text)) || findCluster(text);
+  return c && !c.virtual ? c.id : null;
+}
+const bringersOf = (id) => state.brings.filter((b) => b.clusterId === id);
+
 const isMine = (c) => state.me && c.people.some((p) => p.key === state.me.key);
 
 // ================= Render =================
 function refresh() {
   state.clusters = buildClusters(state.data.entries);
+  state.brings = Object.entries(state.data.bring || {})
+    .map(([id, b]) => ({ id, ...b }))
+    .filter((b) => b.text && b.nameKey)
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    .map((b) => ({ ...b, clusterId: bringClusterId(b.text) }));
   if (!state.me) return;
   renderBoards();
   renderLists();
+  renderBring();
+  renderShop();
   updateDetected();
   if (state.openId) openSheet(state.openId, true);
 }
@@ -209,6 +231,7 @@ function drawBubbles(svgEl, items, cat) {
   enter.append("circle").attr("class", "mine-ring");
   enter.append("text").attr("class", "lbl");
   enter.append("text").attr("class", "cnt");
+  enter.append("text").attr("class", "bring-badge");
 
   const all = enter.merge(sel);
   all.attr("aria-label", (d) => `${d.c.label}: ${d.c.count} ${d.c.count === 1 ? "Person" : "Personen"}`);
@@ -221,6 +244,7 @@ function drawBubbles(svgEl, items, cat) {
     const txt = d.c.label.length > maxChars ? d.c.label.slice(0, maxChars - 1) + "…" : d.c.label;
     d3.select(this).text(txt).attr("font-size", fs).attr("y", -d.r * 0.22);
   });
+  all.select("text.bring-badge").text((d) => (bringersOf(d.id).length ? "🎒" : "")).attr("y", (d) => -d.r * 0.62).attr("font-size", (d) => Math.max(12, d.r / 4));
   all.select("text.cnt").each(function (d) {
     const fs = Math.max(14, Math.min(54, d.r / 1.9));
     d3.select(this).text(d.c.count).attr("font-size", fs).attr("y", d.r * 0.3);
@@ -328,6 +352,15 @@ function openSheet(id, silent) {
   btn.textContent = mine ? "Doch nicht 🙅" : "Ich auch! 🙋";
   btn.className = "btn wide " + (mine ? "ghost" : "primary");
   btn.onclick = () => (mine ? leaveCluster(id) : joinCluster(id));
+  const bringers = bringersOf(id);
+  const myBring = bringers.filter((b) => b.nameKey === state.me.key);
+  if (bringers.length) $("#sheetVariants").textContent = ($("#sheetVariants").textContent ? $("#sheetVariants").textContent + " · " : "") + "🎒 Bringt mit: " + bringers.map((b) => b.name).join(", ");
+  const bb = $("#sheetBring");
+  bb.textContent = myBring.length ? "Bring ich doch nicht mit" : "🎒 Bring ich mit";
+  bb.onclick = async () => {
+    if (myBring.length) { await Promise.all(myBring.map((b) => store.removeBring(b.id))); toast("Ausgetragen"); }
+    else { await store.addBring({ text: c.label, name: state.me.name, nameKey: state.me.key }); toast(`Danke! Du bringst ${c.label} mit 🎒`); celebrate(); }
+  };
   $("#sheet").hidden = false;
 }
 function closeSheet() { state.openId = null; $("#sheet").hidden = true; }
@@ -394,6 +427,113 @@ function bindUI() {
   window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.me && renderBoards(), 150); });
 
   $("#polaroid").addEventListener("click", () => celebrate());
+
+  // Mitbringen
+  const bi = $("#bringInput");
+  bi.addEventListener("input", () => {
+    const v = bi.value.trim();
+    const id = v && bringClusterId(v);
+    const c = id && state.clusters.find((x) => x.id === id);
+    $("#bringDetected").innerHTML = c ? `Wird bei <b>${esc(c.label)}</b> von der Einkaufsliste abgezogen` : v ? "Kommt auf die Mitbring-Liste" : "";
+  });
+  $("#bringForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const v = bi.value.trim().replace(/\s+/g, " ").slice(0, 60);
+    if (!v) return;
+    bi.value = ""; $("#bringDetected").innerHTML = "";
+    await store.addBring({ text: v, name: state.me.name, nameKey: state.me.key });
+    toast(`Danke! ${v} kommt mit 🎒`);
+    celebrate();
+  });
+  $("#bringList").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-unbring]");
+    if (b) store.removeBring(b.dataset.unbring);
+  });
+
+  // Einkaufsliste
+  $("#openShop").addEventListener("click", () => { state.shopOpen = true; $("#shop").hidden = false; document.body.style.overflow = "hidden"; renderShop(true); });
+  $("#shopClose").addEventListener("click", () => { state.shopOpen = false; $("#shop").hidden = true; document.body.style.overflow = ""; });
+  const sl = $("#shopList");
+  sl.addEventListener("change", (ev) => {
+    const el = ev.target, id = el.closest(".row")?.dataset.id;
+    if (!id) return;
+    if (el.type === "checkbox") store.setOverride(id, { done: el.checked });
+    else if (el.classList.contains("n")) {
+      const v = parseFloat(String(el.value).replace(",", "."));
+      store.setOverride(id, { [el.dataset.f]: Number.isFinite(v) && v >= 0 ? v : null });
+    }
+  });
+  sl.addEventListener("focusout", () => setTimeout(() => renderShop(), 0));
+  sl.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-reset]");
+    if (b) store.setOverride(b.dataset.reset, { packs: null, price: null });
+  });
+  $("#exCSV").addEventListener("click", () => {
+    const blob = new Blob([toCSV(currentList())], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "Silvester-Einkaufsliste.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  $("#exPrint").addEventListener("click", () => window.print());
+  $("#exText").addEventListener("click", async () => {
+    const txt = toText(currentList(), CONFIG.title);
+    try { await navigator.clipboard.writeText(txt); toast("Kopiert – ab in die Gruppe 📋"); }
+    catch { if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else prompt("Zum Kopieren:", txt); }
+  });
+}
+
+// ================= Mitbringen =================
+function renderBring() {
+  const groups = new Map();
+  state.brings.forEach((b) => { if (!groups.has(b.nameKey)) groups.set(b.nameKey, { name: b.name, items: [] }); groups.get(b.nameKey).items.push(b); });
+  const order = [...groups.entries()].sort((a, b) => (a[0] === state.me.key ? -1 : b[0] === state.me.key ? 1 : 0));
+  $("#bringList").innerHTML = order.length
+    ? order.map(([k, g]) => `<div class="bring-person"><div class="who ${k === state.me.key ? "me" : ""}">${esc(g.name)}${k === state.me.key ? " (du)" : ""}</div><div class="bring-items">${g.items
+        .map((b) => {
+          const c = b.clusterId && state.clusters.find((x) => x.id === b.clusterId);
+          return `<span class="bring-item">${esc(b.text)}${c && c.label.toLowerCase() !== stripQty(b.text).toLowerCase() ? ` <span class="m">→ ${esc(c.label)}</span>` : ""}${k === state.me.key ? `<button data-unbring="${b.id}" aria-label="Entfernen">✕</button>` : ""}</span>`;
+        }).join("")}</div></div>`).join("")
+    : `<p class="muted small">Noch bringt niemand etwas mit.</p>`;
+}
+
+// ================= Einkaufsliste =================
+function currentList() {
+  return buildShoppingList(state.clusters, state.brings, Object.keys(state.data.users).length, state.data.overrides || {});
+}
+
+function renderShop(force) {
+  const list = currentList();
+  $("#shopTeaser").textContent = list.rows.length ? `${list.rows.filter((r) => !r.covered).length} Artikel · ca. ${euro(list.sum)} · ${euro(list.perPerson)} p. P.` : "Mengen, Preise, Export";
+  if (!state.shopOpen) return;
+  const ae = document.activeElement;
+  if (!force && ae && ae.closest && ae.closest("#shopList") && ae.matches("input.n")) return; // nicht beim Tippen neu zeichnen
+  $("#printTitle").textContent = `${CONFIG.title} · ${CONFIG.address} · Stand ${new Date().toLocaleDateString("de-DE")}`;
+  $("#shopSum").innerHTML = `<div><b>${euro(list.sum)}</b><span>Summe (geschätzt)</span></div><div><b>${euro(list.perPerson)}</b><span>pro Person</span></div><div><b>${list.guests}</b><span>Gäste</span></div>`;
+  let html = "";
+  for (const a of AISLES) {
+    const rows = list.rows.filter((r) => r.aisle === a.id).sort((x, y) => x.covered - y.covered || y.votes - x.votes);
+    if (!rows.length) continue;
+    const sub = rows.filter((r) => !r.covered).reduce((s, r) => s + r.total, 0);
+    html += `<div class="aisle"><h3>${a.label}<span>${euro(sub)}</span></h3>`;
+    html += rows.map((r) => {
+      const subTxt = r.covered
+        ? `🎒 bringt ${esc(r.bringers.map((b) => b.name).join(", "))} mit`
+        : `für ${r.people} ${r.people === 1 ? "Person" : "Pers."}${r.people !== r.votes ? " (alle Gäste)" : ""}${r.edited ? ` · <span class="edited">angepasst</span> <button class="reset no-print" data-reset="${r.id}">zurücksetzen</button>` : ""}`;
+      return `<div class="row ${r.done ? "done" : ""} ${r.covered ? "covered" : ""}" data-id="${r.id}">
+        <input type="checkbox" ${r.done ? "checked" : ""} aria-label="${esc(r.label)} gekauft" />
+        <div><div class="name">${esc(r.label)}</div><div class="sub">${subTxt}</div></div>
+        <div class="qty"><input class="n" data-f="packs" inputmode="decimal" value="${r.packs}" aria-label="Anzahl" /> × ${packLabel(r.unit, r.pack)} à <input class="n p" data-f="price" inputmode="decimal" value="${r.price.toFixed(2).replace(".", ",")}" aria-label="Preis pro Packung" /> €</div>
+        <div class="tot">${euro(r.total)}</div>
+      </div>`;
+    }).join("");
+    html += `</div>`;
+  }
+  if (list.extraBrings.length)
+    html += `<div class="aisle"><h3>🎒 Wird zusätzlich mitgebracht<span></span></h3>${list.extraBrings.map((b) => `<div class="row covered" style="opacity:.85"><span>🎒</span><div><div class="name">${esc(b.text)}</div><div class="sub">${esc(b.name)}</div></div><div></div><div></div></div>`).join("")}</div>`;
+  if (!html) html = `<p class="muted">Noch keine Einträge – sobald Wünsche drin sind, erscheint hier die Liste.</p>`;
+  $("#shopList").innerHTML = html;
 }
 
 // ================= Gimmicks =================

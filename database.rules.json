@@ -13,6 +13,21 @@
           ".write": true,
           ".validate": "newData.hasChildren(['text','cat','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 40"
         }
+      },
+      "bring": {
+        "$id": {
+          ".write": true,
+          ".validate": "newData.hasChildren(['text','name','nameKey']) && newData.child('text').isString() && newData.child('text').val().length <= 60"
+        }
+      },
+      "overrides": {
+        "$key": {
+          ".write": true,
+          "packs": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 999" },
+          "price": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999" },
+          "done": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        }
       }
     }
   }

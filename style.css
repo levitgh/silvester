@@ -160,3 +160,72 @@ details[open] summary::after { transform: rotate(180deg); }
 @media (max-width: 520px) { .polaroid { width: 74px; right: 8px; bottom: 10px; } .polaroid .cap { font-size: 0.6rem; } }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Mitbringen */
+.bring-list { display: grid; gap: 8px; margin-top: 12px; }
+.bring-person { background: rgba(0, 0, 0, 0.2); border-radius: 14px; padding: 10px 12px; }
+.bring-person .who { font-weight: 700; margin-bottom: 6px; }
+.bring-person .who.me { color: var(--gold); }
+.bring-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.bring-item { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.1); border-radius: 999px; padding: 5px 6px 5px 12px; font-size: 0.92rem; }
+.bring-item:not(:has(button)) { padding-right: 12px; }
+.bring-item button { background: rgba(255, 255, 255, 0.12); border: 0; color: var(--text); border-radius: 50%; width: 22px; height: 22px; cursor: pointer; font-size: 0.75rem; }
+.bring-item .m { font-size: 0.75rem; color: var(--muted); }
+#sheetBring { margin-top: 8px; }
+.node .bring-badge { font-size: 14px; }
+
+/* Einkaufsliste-Button */
+.shop-cta { width: 100%; display: flex; align-items: center; gap: 14px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: linear-gradient(135deg, rgba(255, 211, 110, 0.18), rgba(255, 126, 182, 0.14)); border: 1px solid rgba(255, 211, 110, 0.45); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 18px; }
+.shop-cta .shop-ico { font-size: 2rem; }
+.shop-cta b { font-size: 1.15rem; }
+.shop-cta .arrow { margin-left: auto; font-size: 1.4rem; color: var(--gold); }
+
+/* Einkaufsliste */
+.shop { position: fixed; inset: 0; z-index: 16; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.shop-inner { max-width: 860px; margin: 0 auto; padding: 18px 16px 60px; }
+.shop-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--bg); padding: 6px 0 10px; z-index: 2; }
+.shop-head h2 { font-size: 1.7rem; }
+.shop-head .close { position: static; }
+.shop-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 10px; }
+.shop-sum div { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
+.shop-sum b { display: block; font-size: 1.35rem; color: var(--gold); font-variant-numeric: tabular-nums; }
+.shop-sum span { font-size: 0.8rem; color: var(--muted); }
+.shop-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
+.shop-actions .btn { padding: 10px 14px; font-size: 0.92rem; }
+.aisle { margin-top: 18px; }
+.aisle h3 { font-size: 1.05rem; margin-bottom: 8px; display: flex; justify-content: space-between; }
+.aisle h3 span { color: var(--muted); font-weight: 400; font-size: 0.9rem; }
+.row { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 14px; background: var(--card); margin-bottom: 6px; }
+.row input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--gold); }
+.row .name { font-weight: 700; }
+.row .sub { font-size: 0.8rem; color: var(--muted); }
+.row .qty { display: flex; align-items: center; gap: 4px; font-size: 0.9rem; white-space: nowrap; }
+.row input.n { width: 46px; text-align: center; font: inherit; font-size: 0.95rem; color: var(--text); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); border-radius: 8px; padding: 5px 2px; }
+.row input.p { width: 62px; }
+.row .tot { font-weight: 800; min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.row.done .name { text-decoration: line-through; opacity: 0.6; }
+.row.covered { opacity: 0.55; }
+.row.covered .tot { text-decoration: line-through; }
+.row .edited { color: var(--gold); }
+.reset { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 0.8rem; text-decoration: underline; padding: 0; }
+@media (max-width: 560px) {
+  .row { grid-template-columns: 28px 1fr auto; }
+  .row .qty { grid-column: 2 / 3; }
+  .row .tot { grid-row: 1 / 3; grid-column: 3; align-self: center; }
+  .shop-sum b { font-size: 1.1rem; }
+}
+.print-only { display: none; }
+@media print {
+  body { background: #fff !important; color: #000; }
+  #sky, main, .polaroid, .toast, .sheet-wrap, .overlay, .no-print, .shop-head .close { display: none !important; }
+  .shop { position: static; background: #fff; overflow: visible; }
+  .shop[hidden] { display: block !important; }
+  .shop-head { position: static; background: #fff; }
+  .print-only { display: block; color: #000; }
+  .shop-sum div, .row { background: #fff; border: 1px solid #ccc; color: #000; }
+  .shop-sum b, .row .edited { color: #000; }
+  .row input.n { color: #000; border: 0; background: none; }
+  .row .sub, .aisle h3 span, .shop-sum span { color: #444; }
+  .row { break-inside: avoid; }
+}

@@ -10,7 +10,7 @@ export async function createStore(databaseURL, onData) {
 async function firebaseStore(databaseURL, onData) {
   const { initializeApp } = await import(FB + "firebase-app.js");
   const db_ = await import(FB + "firebase-database.js");
-  const { getDatabase, ref, onValue, push, set, remove, serverTimestamp } = db_;
+  const { getDatabase, ref, onValue, push, set, update, remove, serverTimestamp } = db_;
   const app = initializeApp({ databaseURL });
   const db = getDatabase(app);
 
@@ -31,6 +31,9 @@ async function firebaseStore(databaseURL, onData) {
     addUser: (key, name) => set(ref(db, `${ROOT}/users/${key}`), { name, ts: serverTimestamp() }),
     addEntry: (entry) => push(ref(db, `${ROOT}/entries`), { ...entry, ts: serverTimestamp() }),
     removeEntry: (id) => remove(ref(db, `${ROOT}/entries/${id}`)),
+    addBring: (b) => push(ref(db, `${ROOT}/bring`), { ...b, ts: serverTimestamp() }),
+    removeBring: (id) => remove(ref(db, `${ROOT}/bring/${id}`)),
+    setOverride: (key, obj) => update(ref(db, `${ROOT}/overrides/${key}`), obj),
   };
 }
 
@@ -53,10 +56,17 @@ function localStore(onData) {
     addUser: async (key, name) => { const d = read(); d.users[key] = { name, ts: Date.now() }; write(d); },
     addEntry: async (entry) => { const d = read(); d.entries[id()] = { ...entry, ts: Date.now() }; write(d); },
     removeEntry: async (eid) => { const d = read(); delete d.entries[eid]; write(d); },
+    addBring: async (b) => { const d = read(); d.bring[id()] = { ...b, ts: Date.now() }; write(d); },
+    removeBring: async (bid) => { const d = read(); delete d.bring[bid]; write(d); },
+    setOverride: async (key, obj) => {
+      const d = read(); const cur = { ...(d.overrides[key] || {}) };
+      for (const [k, v] of Object.entries(obj)) { if (v === null) delete cur[k]; else cur[k] = v; }
+      d.overrides[key] = cur; write(d);
+    },
   };
 }
 
 function normalize(v) {
   v = v || {};
-  return { users: v.users || {}, entries: v.entries || {} };
+  return { users: v.users || {}, entries: v.entries || {}, bring: v.bring || {}, overrides: v.overrides || {} };
 }

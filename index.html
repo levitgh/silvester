@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 </head>
 <body>
@@ -59,6 +59,23 @@
 
     <div id="boards"></div>
 
+    <section class="card bring-card">
+      <h2>🎒 Das bringe ich mit</h2>
+      <p class="muted small">Was du selbst mitbringst, muss nicht eingekauft werden – es wird in der Einkaufsliste automatisch abgezogen.</p>
+      <form id="bringForm" class="add-row" autocomplete="off">
+        <input id="bringInput" type="text" maxlength="60" placeholder="z. B. Musikbox, 2 Flaschen Sekt, Raclette-Grill …" />
+        <button class="btn primary" type="submit">＋</button>
+      </form>
+      <div id="bringDetected" class="detected"></div>
+      <div id="bringList" class="bring-list"></div>
+    </section>
+
+    <button id="openShop" class="shop-cta" type="button">
+      <span class="shop-ico">🛒</span>
+      <span><b>Einkaufsliste & Kosten</b><br /><span class="muted small" id="shopTeaser">Mengen, Preise, Export</span></span>
+      <span class="arrow">→</span>
+    </button>
+
     <section class="card">
       <details id="mineBox">
         <summary>Meine Einträge <span id="mineCount" class="badge"></span></summary>
@@ -72,6 +89,25 @@
 
     <footer class="foot">Guten Rutsch! 🎇</footer>
   </main>
+
+  <!-- Einkaufsliste -->
+  <div id="shop" class="shop" hidden>
+    <div class="shop-inner">
+      <div class="shop-head">
+        <h2>🛒 Einkaufsliste</h2>
+        <button class="close" id="shopClose" aria-label="Schließen">✕</button>
+      </div>
+      <p class="print-only" id="printTitle"></p>
+      <div class="shop-sum" id="shopSum"></div>
+      <p class="muted small no-print">Mengen &amp; Preise sind Schätzungen – tipp drauf, um sie anzupassen (gilt für alle). Haken = gekauft.</p>
+      <div class="shop-actions no-print">
+        <button class="btn ghost" id="exCSV">📊 Excel / CSV</button>
+        <button class="btn ghost" id="exPrint">🖨️ Drucken / PDF</button>
+        <button class="btn ghost" id="exText">📋 Text kopieren</button>
+      </div>
+      <div id="shopList"></div>
+    </div>
+  </div>
 
   <!-- Gimmick -->
   <button id="polaroid" class="polaroid" type="button" aria-label="Gastgeber-Foto" hidden>
@@ -90,11 +126,12 @@
       <div class="chips" id="sheetNames"></div>
       <p class="muted small" id="sheetVariants"></p>
       <button class="btn primary wide" id="sheetToggle"></button>
+      <button class="btn ghost wide" id="sheetBring"></button>
     </div>
   </div>
 
   <div id="toast" class="toast" role="status"></div>
 
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
