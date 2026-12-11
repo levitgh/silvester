@@ -11,5 +11,5 @@ export const CONFIG = {
   // Firebase Realtime Database – nur die URL eintragen, z. B.
   // "https://silvester-xxxx-default-rtdb.europe-west1.firebasedatabase.app"
   // Leer lassen = Demo-Modus (Daten nur in diesem Browser gespeichert).
-  databaseURL: "",
+  databaseURL: "https://silvester-leopold-default-rtdb.europe-west1.firebasedatabase.app",
 };
