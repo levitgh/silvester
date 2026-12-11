@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Silvester in Leopolds Crib 🎆</title>
+  <meta name="theme-color" content="#0b0a1f" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧀</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+</head>
+<body>
+  <canvas id="sky" aria-hidden="true"></canvas>
+
+  <!-- Login -->
+  <div id="login" class="overlay" hidden>
+    <form id="loginForm" class="card login-card">
+      <div class="login-emoji">🧀🎆🥂</div>
+      <h1 class="login-title">Silvester in <span id="loginLocation"></span></h1>
+      <p class="muted">Gib deinen Namen ein. Mit demselben Namen kommst du jederzeit wieder rein und kannst weiter eintragen.</p>
+      <input id="loginName" type="text" maxlength="24" autocomplete="nickname" placeholder="Dein Name" required />
+      <p id="loginHint" class="hint">&nbsp;</p>
+      <button class="btn primary" type="submit">Los geht's</button>
+    </form>
+  </div>
+
+  <div id="loading" class="overlay"><div class="spinner"></div></div>
+
+  <main id="app" hidden>
+    <header class="hero">
+      <div class="hero-top">
+        <span class="pill" id="modePill"></span>
+        <span class="me">👋 <b id="meName"></b> · <button id="logout" class="linkbtn">abmelden</button></span>
+      </div>
+      <p class="kicker">31.12. · Raclette-Abend</p>
+      <h1 class="title">Silvester in <span class="glow" id="heroLocation"></span></h1>
+      <a id="address" class="address" target="_blank" rel="noopener">📍 <span></span></a>
+      <div class="countdown" id="countdown" aria-live="off"></div>
+    </header>
+
+    <section class="card add-card">
+      <h2>Was willst du haben?</h2>
+      <p class="muted small">Raclette-Zutaten, Getränke, Snacks – alles rein. Gleiche Sachen landen automatisch in derselben Bubble, auch bei Tippfehlern.</p>
+      <form id="addForm" autocomplete="off">
+        <div class="add-row">
+          <input id="addInput" type="text" maxlength="40" placeholder="z. B. Ananas, Champignons, Sekt …" />
+          <button class="btn primary" type="submit">＋</button>
+        </div>
+        <div id="detected" class="detected"></div>
+        <div id="suggestions" class="suggestions"></div>
+        <div class="cats" id="catPicker" role="radiogroup" aria-label="Kategorie"></div>
+      </form>
+    </section>
+
+    <nav class="filter" id="filter"></nav>
+
+    <div id="boards"></div>
+
+    <section class="card">
+      <details id="mineBox">
+        <summary>Meine Einträge <span id="mineCount" class="badge"></span></summary>
+        <ul id="mine" class="mine"></ul>
+      </details>
+      <details>
+        <summary>Wer ist dabei? <span id="guestCount" class="badge"></span></summary>
+        <div id="guests" class="chips"></div>
+      </details>
+    </section>
+
+    <footer class="foot">Guten Rutsch! 🎇</footer>
+  </main>
+
+  <!-- Gimmick -->
+  <button id="polaroid" class="polaroid" type="button" aria-label="Gastgeber-Foto" hidden>
+    <img src="img/gastgeber.jpg" alt="" />
+    <span class="cap">approved ✓</span>
+    <span class="bubble" id="polaroidSays"></span>
+  </button>
+
+  <!-- Detail-Sheet -->
+  <div id="sheet" class="sheet-wrap" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <button class="close" id="sheetClose" aria-label="Schließen">✕</button>
+      <div class="sheet-cat" id="sheetCat"></div>
+      <h3 id="sheetTitle"></h3>
+      <p class="sheet-count"><b id="sheetCount"></b> <span id="sheetCountLabel"></span></p>
+      <div class="chips" id="sheetNames"></div>
+      <p class="muted small" id="sheetVariants"></p>
+      <button class="btn primary wide" id="sheetToggle"></button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
